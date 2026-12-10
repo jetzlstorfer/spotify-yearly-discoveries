@@ -102,6 +102,8 @@ jobs:
             containerImage=${{ steps.infra.outputs.acrLoginServer }}/${{ env.APP_NAME }}:${{ github.sha }}
             environmentId=${{ steps.infra.outputs.environmentId }}
             identityId=${{ steps.infra.outputs.identityId }}
+            identityClientId=${{ steps.infra.outputs.identityClientId }}
+            shareBlobEndpoint=${{ steps.infra.outputs.shareBlobEndpoint }}
             acrLoginServer=${{ steps.infra.outputs.acrLoginServer }}
             spotifyId=${{ secrets.SPOTIFY_ID }}
             spotifySecret=${{ secrets.SPOTIFY_SECRET }}

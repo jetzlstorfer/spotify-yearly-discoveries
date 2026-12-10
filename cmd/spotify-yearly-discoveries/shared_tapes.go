@@ -32,6 +32,17 @@ type sharedTape struct {
 	CreatedAt time.Time    `json:"createdAt"`
 }
 
+type sharedTapeStore interface {
+	create(context.Context, string, int, []spotify.ID) (sharedTape, error)
+	get(context.Context, string) (sharedTape, error)
+	list(context.Context, string) ([]sharedTape, error)
+	revoke(context.Context, string, string) error
+}
+
+func newSharedTape(owner string, year int, ids []spotify.ID) sharedTape {
+	return sharedTape{Version: 1, ID: generateRandom(), Owner: owner, Year: year, TrackIDs: slices.Clone(ids), CreatedAt: time.Now().UTC()}
+}
+
 type tapeStore struct {
 	directory string
 	mu        sync.RWMutex
@@ -57,8 +68,8 @@ func validShareID(id string) bool {
 	return err == nil
 }
 
-func (s *tapeStore) create(owner string, year int, ids []spotify.ID) (sharedTape, error) {
-	tape := sharedTape{Version: 1, ID: generateRandom(), Owner: owner, Year: year, TrackIDs: slices.Clone(ids), CreatedAt: time.Now().UTC()}
+func (s *tapeStore) create(_ context.Context, owner string, year int, ids []spotify.ID) (sharedTape, error) {
+	tape := newSharedTape(owner, year, ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	file, err := os.CreateTemp(s.directory, ".tape-*.tmp")
@@ -92,6 +103,10 @@ func (s *tapeStore) read(id string) (sharedTape, error) {
 	if err != nil {
 		return sharedTape{}, err
 	}
+	return decodeSharedTape(id, data)
+}
+
+func decodeSharedTape(id string, data []byte) (sharedTape, error) {
 	var tape sharedTape
 	if err := json.Unmarshal(data, &tape); err != nil {
 		return sharedTape{}, err
@@ -107,13 +122,13 @@ func (s *tapeStore) read(id string) (sharedTape, error) {
 	return tape, nil
 }
 
-func (s *tapeStore) get(id string) (sharedTape, error) {
+func (s *tapeStore) get(_ context.Context, id string) (sharedTape, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.read(id)
 }
 
-func (s *tapeStore) list(owner string) ([]sharedTape, error) {
+func (s *tapeStore) list(_ context.Context, owner string) ([]sharedTape, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	entries, err := os.ReadDir(s.directory)
@@ -137,7 +152,7 @@ func (s *tapeStore) list(owner string) ([]sharedTape, error) {
 	return tapes, nil
 }
 
-func (s *tapeStore) revoke(id, owner string) error {
+func (s *tapeStore) revoke(_ context.Context, id, owner string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tape, err := s.read(id)
@@ -151,7 +166,7 @@ func (s *tapeStore) revoke(id, owner string) error {
 }
 
 type tapeSharing struct {
-	store       *tapeStore
+	store       sharedTapeStore
 	catalog     *spotify.Client
 	discoveries *resultsCache
 	onlyLoved   bool
@@ -248,7 +263,7 @@ func (s *tapeSharing) manageShares(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := tapeOwner(userID)
 	if r.Method == http.MethodGet {
-		tapes, err := s.store.list(owner)
+		tapes, err := s.store.list(ctx, owner)
 		if err != nil {
 			shareStoreError(w, err)
 			return
@@ -276,7 +291,7 @@ func (s *tapeSharing) manageShares(w http.ResponseWriter, r *http.Request) {
 	if !valid || !validateDiscoveredSelection(ctx, w, client, s.discoveries, s.onlyLoved, userID, input.Year, ids) {
 		return
 	}
-	tape, err := s.store.create(owner, input.Year, ids)
+	tape, err := s.store.create(ctx, owner, input.Year, ids)
 	if err != nil {
 		shareStoreError(w, err)
 		return
@@ -297,7 +312,7 @@ func (s *tapeSharing) revokeShare(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.store.revoke(r.PathValue("id"), tapeOwner(userID)); err != nil {
+	if err := s.store.revoke(ctx, r.PathValue("id"), tapeOwner(userID)); err != nil {
 		shareLookupError(w, err)
 		return
 	}
@@ -331,13 +346,13 @@ func (s *tapeSharing) serveTape(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "This shared tape is read-only.", "Open the shared tape link to view it.")
 		return
 	}
-	tape, err := s.store.get(r.PathValue("id"))
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	tape, err := s.store.get(ctx, r.PathValue("id"))
 	if err != nil {
 		shareLookupError(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-	defer cancel()
 	tracks := make([]TrackInfo, 0, len(tape.TrackIDs))
 	unavailable := 0
 	for start := 0; start < len(tape.TrackIDs); start += 50 {
@@ -366,7 +381,7 @@ func (s *tapeSharing) serveTape(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// A revocation during a Spotify request must not publish the fetched result.
-	if _, err := s.store.get(tape.ID); err != nil {
+	if _, err := s.store.get(ctx, tape.ID); err != nil {
 		shareLookupError(w, err)
 		return
 	}

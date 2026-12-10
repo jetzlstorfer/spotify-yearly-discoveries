@@ -15,6 +15,14 @@ param environmentId string
 @description('Resource ID of the user-assigned managed identity')
 param identityId string
 
+@description('Client ID of the user-assigned managed identity for Blob Storage')
+@minLength(1)
+param identityClientId string
+
+@description('Blob service endpoint for durable shared tape selections')
+@minLength(1)
+param shareBlobEndpoint string
+
 @description('ACR login server (e.g. myacr.azurecr.io)')
 param acrLoginServer string
 
@@ -79,12 +87,6 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             cpu: json('0.25')
             memory: '0.5Gi'
           }
-          volumeMounts: [
-            {
-              volumeName: 'shared-tapes'
-              mountPath: '/data/shared-tapes'
-            }
-          ]
           env: [
             {
               name: 'SPOTIFY_ID'
@@ -99,17 +101,18 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               value: onlyLovedSongs
             }
             {
-              name: 'SHARE_DATA_DIR'
-              value: '/data/shared-tapes'
+              name: 'SHARE_BLOB_ENDPOINT'
+              value: shareBlobEndpoint
+            }
+            {
+              name: 'SHARE_BLOB_CONTAINER'
+              value: 'tapes'
+            }
+            {
+              name: 'AZURE_CLIENT_ID'
+              value: identityClientId
             }
           ]
-        }
-      ]
-      volumes: [
-        {
-          name: 'shared-tapes'
-          storageType: 'AzureFile'
-          storageName: 'shared-tapes'
         }
       ]
       scale: {

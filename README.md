@@ -79,7 +79,13 @@ Anyone with the link can view that tape without Spotify login, and recipients ca
 
 Links survive logout and app restarts until their owner revokes them through **Manage shared tapes** after signing in with the same Spotify account. Revocation deletes the server-side selection record and blocks subsequent requests; it cannot recall content a recipient has already viewed or copied.
 
-`SHARE_DATA_DIR` defaults to `.data/shares`. It stores only the random share ID, a hashed owner reference, selected track IDs, year, and creation time, not song metadata, artwork, OAuth tokens, or source playlist names. Keep this directory private, persistent, and backed up; losing it loses the links. The file-backed store is intended for the current single-replica deployment. The provided Azure templates mount Azure Files so scale-to-zero and deployments do not erase shares. This adds an Azure Storage resource with its own charges. No metadata or share records are cached by the service worker.
+Shares store only the random share ID, a hashed owner reference, selected track IDs, year, and creation time, not song metadata, artwork, OAuth tokens, or source playlist names. No metadata or share records are cached by the service worker.
+
+Local development uses `SHARE_DATA_DIR` (default `.data/shares`). Keep this directory private, persistent, and backed up; losing it loses the links. The file-backed store is intended for a single replica.
+
+Azure deployments use a private Blob Storage container instead of a file mount, which is unsupported in Container Apps Express. The templates configure `SHARE_BLOB_ENDPOINT`, `SHARE_BLOB_CONTAINER` (default `tapes`), and the app's user-assigned managed identity client ID in `AZURE_CLIENT_ID`. The identity receives **Storage Blob Data Contributor** on that container only; no storage key or SAS is needed. This runtime identity is distinct from the GitHub Actions service principal. Storage and transaction charges apply, and role assignments can take time to propagate after initial deployment.
+
+Setting `SHARE_BLOB_ENDPOINT` selects Blob Storage; invalid configuration or storage failures are reported rather than silently falling back to local files. When it is unset, local file storage remains available without Azure credentials. Switching backends does not migrate existing records. Existing Azure file shares are not deleted by the incremental template deployment.
 
 Local links beginning with `127.0.0.1` or `localhost` only work on that computer. Use the deployed website for sharing with others. Spotify availability and app API access still apply; a link is not an offline export.
 
@@ -135,7 +141,7 @@ Add the following **variable**:
 
 Push to `main` or trigger the workflow manually. The pipeline will:
 
-1. Deploy/update Azure infrastructure (ACR, Container App Environment, and the Azure Files share mount)
+1. Deploy/update Azure infrastructure (ACR, Container App Environment, private Blob Storage, and container-scoped identity permissions)
 2. Build and push the Docker image to ACR
 3. Update the Container App with the new image
 
@@ -143,19 +149,7 @@ After the first successful deployment, the app URL is printed in the workflow ou
 
 ### Manual infrastructure deployment
 
-```bash
-az group create --name rg-spotify --location eastus
-
-az deployment group create \
-  --resource-group rg-spotify \
-  --template-file infra/main.bicep \
-  --parameters \
-    appName=spotify-yearly-discoveries \
-    containerImage=mcr.microsoft.com/k8se/quickstart:latest \
-    spotifyId=<YOUR_SPOTIFY_ID> \
-    spotifySecret=<YOUR_SPOTIFY_SECRET> \
-    spotifyToken='<TOKEN_JSON>'
-```
+Deploy `infra/main.bicep` first with `appName`, then build and push the application image to its `acrLoginServer` output. Deploy `infra/app.bicep` with that `containerImage`, the Spotify credentials, and the infrastructure outputs `environmentId`, `identityId`, `identityClientId`, `acrLoginServer`, and `shareBlobEndpoint`. Both deployments must use the same resource group and `appName`; the GitHub Actions workflow shows the complete parameter wiring.
 
 ## Contribute
 Feel free to open a PR or issue.
