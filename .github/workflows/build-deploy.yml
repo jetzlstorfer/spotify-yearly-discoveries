@@ -34,6 +34,19 @@ jobs:
       - name: Run tests
         run: go test ./...
 
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Test mixtape interactions and offline shell
+        run: node --test cmd/spotify-yearly-discoveries/web/*.test.cjs
+
+      - name: Validate infrastructure
+        run: |
+          az bicep build --file infra/main.bicep --stdout > /dev/null
+          az bicep build --file infra/app.bicep --stdout > /dev/null
+
       - name: Build binary
         run: go build -o spotify-yearly-discoveries ./cmd/spotify-yearly-discoveries
 

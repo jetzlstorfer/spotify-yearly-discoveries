@@ -1,0 +1,211 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {test} = require('node:test');
+const {createContext, runInContext} = require('node:vm');
+
+const script = readFileSync(join(__dirname, 'index.html'), 'utf8')
+  .match(/<script>([\s\S]*?)<\/script>/)[1]
+  .replace(/\n  start\(\);\s*$/, '\n');
+
+function app(path = '/') {
+  const elements = new Map();
+  function element(id) {
+    if (!elements.has(id)) elements.set(id, {
+      hidden:false, disabled:false, textContent:'', innerHTML:'', value:'',
+      style:{setProperty(key, value) { this[key] = value; }}, classList:{add() {}, remove() {}},
+      addEventListener() {}, querySelectorAll:() => [], querySelector:() => null,
+      showModal() {}, close() {}, focus() {}, select() {}
+    });
+    return elements.get(id);
+  }
+  const owners = [element('account'), element('shelf')];
+  let registrations = 0;
+  const context = createContext({
+    console, URL, TypeError, setTimeout, clearTimeout,
+    document:{
+      getElementById:element, addEventListener() {}, title:'',
+      documentElement:element('html'), body:element('body'),
+      querySelectorAll:() => owners
+    },
+    window:{addEventListener() {}},
+    location:{pathname:path, origin:'http://127.0.0.1:8080', hostname:'127.0.0.1'},
+    navigator:{onLine:true, serviceWorker:{register:() => { registrations++; return Promise.resolve(); }}},
+    matchMedia:() => ({matches:true}),
+    CSS:{escape:value => value},
+    fetch:() => { throw new Error('Unexpected request'); }
+  });
+  runInContext(script, context);
+  return {
+    context, element, owners,
+    state:runInContext('state', context),
+    run:code => runInContext(code, context),
+    registrations:() => registrations
+  };
+}
+
+function song(id, name, seconds = 180) {
+  return {id:id.repeat(22), name, artists:['Test artist'], album:'Test album', durationMs:seconds * 1000, releaseDate:'2025-01-01', spotifyUrl:`https://open.spotify.com/track/${id.repeat(22)}`};
+}
+
+function json(value, status = 200) {
+  return new Response(JSON.stringify(value), {status, headers:{'Content-Type':'application/json'}});
+}
+
+test('song text is escaped in attributes and retains a safe Spotify link', () => {
+  const ui = app();
+  ui.context.track = song('1', '" onfocus="bad <tag> & \'');
+  const markup = ui.run('renderTrackRow(track, 0)');
+  assert.ok(markup.includes('&quot; onfocus=&quot;bad &lt;tag&gt; &amp; &#39;'));
+  assert.ok(!markup.includes(' onfocus="'));
+  assert.ok(markup.includes('href="https://open.spotify.com/track/'));
+  ui.context.track.spotifyUrl = 'javascript:alert(1)';
+  assert.ok(!ui.run('renderTrackRow(track, 0)').includes('href='));
+});
+
+test('skipped songs remain selectable and numbering follows displayed order', () => {
+  const ui = app();
+  ui.state.songs = [song('1', 'Alpha'), song('2', 'Beta'), song('3', 'Gamma')];
+  ui.state.selected = new Set([ui.state.songs[0].id, ui.state.songs[1].id]);
+  ui.run('renderTracklist()');
+  const markup = ui.element('tracklist').innerHTML;
+  assert.equal((markup.match(/data-track-id=/g) || []).length, 3);
+  assert.equal((markup.match(/ checked /g) || []).length, 2);
+  assert.ok(markup.includes('Left off'));
+  assert.deepEqual([...markup.matchAll(/class="number">(\d+)</g)].map(match => match[1]), ['01', '02', '03']);
+  ui.state.selected.clear();
+  ui.run('renderTracklist()');
+  assert.equal((ui.element('tracklist').innerHTML.match(/data-track-id=/g) || []).length, 3);
+  assert.equal(ui.element('recordButton').disabled, true);
+  assert.equal(ui.element('shareButton').disabled, true);
+});
+
+test('splitting a tape never moves a later short song ahead of Side B', () => {
+  const ui = app();
+  ui.context.tracks = [song('1', 'Long', 1740), song('2', 'Next', 180), song('3', 'Short', 30)];
+  const result = ui.run('splitSides(tracks)');
+  assert.deepEqual(Array.from(result.sideA, track => track.name), ['Long']);
+  assert.deepEqual(Array.from(result.sideB, track => track.name), ['Next', 'Short']);
+});
+
+test('overlapping year loads do not erase selections or apply an older response', async () => {
+  const ui = app();
+  const pending = new Map();
+  const kept = song('2', 'Kept');
+  ui.state.year = 2026;
+  ui.state.endYear = 2026;
+  ui.state.songs = [song('1', 'Current')];
+  ui.state.selectionsByYear.set(2025, new Set([kept.id]));
+  ui.context.fetch = url => new Promise(resolve => pending.set(url, resolve));
+  const first = ui.run('loadYear(2025)');
+  const second = ui.run('loadYear(2024)');
+  pending.get('/api/songs?year=2024')(json([song('3', 'Earlier')]));
+  await second;
+  pending.get('/api/songs?year=2025')(json([kept]));
+  await first;
+  assert.equal(ui.state.year, 2024);
+  assert.equal(ui.state.songs[0].name, 'Earlier');
+  assert.deepEqual(Array.from(ui.state.selectionsByYear.get(2025)), [kept.id]);
+  ui.context.fetch = async () => json([kept, song('4', 'Skipped')]);
+  await ui.run('loadYear(2025)');
+  assert.deepEqual(Array.from(ui.state.selected), [kept.id]);
+});
+
+test('a shared tape loads without owner APIs or service-worker registration', async () => {
+  const id = 'a'.repeat(32);
+  const ui = app(`/t/${id}`);
+  const requests = [];
+  ui.context.fetch = async url => {
+    requests.push(url);
+    return json({year:2025, endYear:2026, tracks:[song('2', 'Zulu'), song('1', 'Alpha')], unavailable:0});
+  };
+  await ui.run('start()');
+  assert.deepEqual(requests, [`/api/shared-tapes/${id}`]);
+  assert.equal(ui.registrations(), 0);
+  assert.ok(ui.owners.every(node => node.hidden));
+  assert.equal(ui.element('viewerActions').hidden, false);
+  assert.equal(ui.element('selectionTools').hidden, true);
+  assert.equal(ui.element('sortTools').hidden, true);
+  assert.ok(!ui.element('tracklist').innerHTML.includes('data-track-id='));
+  assert.deepEqual(Array.from(ui.run('sortedSongs()'), track => track.name), ['Zulu', 'Alpha']);
+});
+
+test('sharing submits only kept songs with consent and blocks a duplicate in-flight request', async () => {
+  const ui = app();
+  ui.state.year = 2025;
+  ui.state.songs = [song('1', 'Skipped'), song('2', 'Kept')];
+  ui.state.selected = new Set([ui.state.songs[1].id]);
+  let complete;
+  const requests = [];
+  ui.context.fetch = (url, options) => {
+    requests.push({url, payload:JSON.parse(options.body)});
+    return new Promise(resolve => { complete = resolve; });
+  };
+  const first = ui.run('publishTape()');
+  await ui.run('publishTape()');
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], {url:'/api/shares', payload:{year:2025, trackIds:[ui.state.songs[1].id], consent:true}});
+  complete(json({path:`/t/${'a'.repeat(32)}`}, 201));
+  await first;
+  assert.equal(ui.state.sharing, false);
+  assert.equal(ui.element('shareOutput').hidden, false);
+  assert.equal(ui.element('shareURL').value, `http://127.0.0.1:8080/t/${'a'.repeat(32)}`);
+  assert.equal(ui.element('localShareNote').hidden, false);
+});
+
+test('partial Spotify writes offer the created playlist, not a duplicate-producing retry', async () => {
+  const ui = app();
+  ui.state.year = 2025;
+  ui.state.songs = [song('1', 'Alpha')];
+  ui.state.selected = new Set([ui.state.songs[0].id]);
+  ui.element('playlistName').value = 'Mix';
+  ui.context.fetch = async () => json({
+    status:502, code:'playlist_tracks_failed', message:'Some tracks were not added.',
+    playlistUrl:'https://open.spotify.com/playlist/existing'
+  }, 502);
+  await ui.run('createPlaylist()');
+  assert.equal(ui.element('confirmRecord').hidden, true);
+  assert.equal(ui.element('openPlaylist').href, 'https://open.spotify.com/playlist/existing');
+  assert.equal(ui.element('openPlaylist').hidden, false);
+  assert.equal(ui.element('cancelRecord').disabled, false);
+});
+
+test('a revoked shared tape stays in the public error flow rather than starting login', async () => {
+  const ui = app(`/t/${'a'.repeat(32)}`);
+  const requests = [];
+  ui.context.fetch = async url => {
+    requests.push(url);
+    return json({status:404, code:'share_not_found', message:'This shared tape has been revoked.'}, 404);
+  };
+  await ui.run('start()');
+  assert.equal(requests.length, 1);
+  assert.ok(ui.element('tracklist').innerHTML.includes('has been revoked'));
+  assert.ok(!ui.element('tracklist').innerHTML.includes('/login'));
+});
+
+test('server-provided share links cannot redirect to another origin', () => {
+  const ui = app();
+  for (const path of ['https://example.com/t/anything', '//example.com', '/t/../login', '/t/not-a-token']) {
+    ui.context.path = path;
+    assert.throws(() => ui.run('shareURL(path)'), /invalid share link/);
+  }
+});
+
+test('every tape palette keeps button and desk text above 4.5:1 contrast', () => {
+  const ui = app();
+  function luminance(hex) {
+    const channels = hex.match(/[0-9a-f]{2}/gi).map(pair => parseInt(pair, 16) / 255)
+      .map(value => value > .04045 ? Math.pow((value + .055) / 1.055, 2.4) : value / 12.92);
+    return channels.reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
+  }
+  const palette = ui.run('palette');
+  ui.state.endYear = 2026;
+  for (let index = 0; index < palette.length; index++) {
+    ui.run(`themeFor(${2026 - index})`);
+    const style = ui.element('html').style;
+    for (const [background, foreground] of [[palette[index].accent, style['--button-ink']], [palette[index].desk, style['--desk-ink']]]) {
+      const values = [luminance(background), luminance(foreground)].sort((a, b) => b - a);
+      assert.ok((values[0] + .05) / (values[1] + .05) >= 4.5, `${foreground} on ${background}`);
+    }
+  }
+});

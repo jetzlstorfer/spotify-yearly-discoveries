@@ -14,13 +14,15 @@ make lint                                                                # run l
 This is a Go application with two modes of operation, sharing core logic:
 
 - **Batch mode** (`make run`): Scans the user's Spotify playlists for songs released in a given year, filters by library status, and populates a target playlist. Configured entirely via environment variables (see `env` file).
-- **Web mode** (`make serve` / `-web` flag): OAuth-based web UI that lets users browse yearly discoveries interactively without modifying playlists. Uses `//go:embed` for static assets from `cmd/spotify-yearly-discoveries/web/`.
+- **Web mode** (`make serve` / `-web` flag): OAuth-based mixtape UI for browsing yearly discoveries, publishing read-only tapes, and explicitly creating new private playlists. Uses `//go:embed` for static assets from `cmd/spotify-yearly-discoveries/web/`.
+- Web writes are explicit: users can confirm a new private Spotify playlist or publish a read-only website tape. Shared selections persist in `SHARE_DATA_DIR`; Spotify song metadata and OAuth tokens are not stored there.
 
 ### Code layout
 
 - `cmd/spotify-yearly-discoveries/` — Main binary. `main.go` has batch logic, `server.go` has web server + OAuth + in-memory session/cache management, `playlists.go` has shared playlist-fetching used by both modes.
 - `cmd/get-token/` — Standalone helper that runs a local OAuth flow on port 8888 to obtain and save a Spotify token for batch mode.
 - `internal/randutil/` — Crypto-random hex string helper used by both commands.
+- `cmd/spotify-yearly-discoveries/shared_tapes.go` — Durable share records, owner-only management, and public read-only tape pages. Public song metadata is fetched with app-only Spotify credentials.
 - `infra/` — Azure Bicep templates for Container Apps deployment.
 
 ### Spotify API interaction
@@ -33,3 +35,4 @@ All Spotify API calls go through [`zmb3/spotify/v2`](https://github.com/zmb3/spo
 - **Environment-driven config**: All runtime configuration comes from environment variables (see `env` file template). No config files or CLI flags beyond `-web` and `-port`.
 - **Embedded static assets**: Web UI files in `cmd/spotify-yearly-discoveries/web/` are embedded at compile time via `//go:embed`. Changes to HTML/CSS take effect on rebuild, not at runtime.
 - **Tests use `httptest`**: Server tests use `httptest.NewRequest`/`httptest.NewRecorder` rather than starting a real HTTP server. Test functions follow table-driven style with `t.Run` subtests.
+- **Frontend tests**: `make test-web` runs dependency-free Node tests for the inline UI code and service worker. It needs Node 20+; CI runs the same test files directly.

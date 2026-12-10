@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +30,15 @@ var faqHTML []byte
 //go:embed web/tailwind.min.css
 var tailwindCSS []byte
 
+//go:embed web/sw.js
+var serviceWorkerJS []byte
+
+//go:embed web/manifest.webmanifest
+var webManifest []byte
+
+//go:embed web/icon.svg
+var appIcon []byte
+
 // TrackInfo holds the song details returned to the UI.
 type TrackInfo struct {
 	ID          string   `json:"id"`
@@ -41,10 +53,11 @@ type TrackInfo struct {
 }
 
 type apiErrorResponse struct {
-	Status     int    `json:"status"`
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	Suggestion string `json:"suggestion,omitempty"`
+	Status      int    `json:"status"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
+	Suggestion  string `json:"suggestion,omitempty"`
+	PlaylistURL string `json:"playlistUrl,omitempty"`
 }
 
 // sessionEntry holds a Spotify client together with its expiry time so that
@@ -131,6 +144,18 @@ func startWebServer(addr string) {
 	}
 
 	cache := newResultsCache()
+	shareDirectory := os.Getenv("SHARE_DATA_DIR")
+	if shareDirectory == "" {
+		shareDirectory = filepath.Join(".data", "shares")
+	}
+	shareStore, err := newTapeStore(shareDirectory)
+	if err != nil {
+		slog.Error("could not initialize shared tape storage", "err", err)
+		os.Exit(1)
+	}
+	sharing := &tapeSharing{
+		store: shareStore, catalog: newCatalogClient(), discoveries: cache, onlyLoved: onlyLoved,
+	}
 
 	// Background goroutine to evict expired sessions.
 	go func() {
@@ -141,6 +166,16 @@ func startWebServer(addr string) {
 		}
 	}()
 
+	mux := newWebMux(onlyLoved, cache, sharing)
+
+	slog.Info("Web UI running", "addr", "http://127.0.0.1"+addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		slog.Error("server error", "err", err)
+		os.Exit(1)
+	}
+}
+
+func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", serveIndex)
 	mux.HandleFunc("/faq", serveFAQ)
@@ -149,13 +184,51 @@ func startWebServer(addr string) {
 	mux.HandleFunc("/callback", handleCallback)
 	mux.HandleFunc("/api/config", serveConfig)
 	mux.HandleFunc("/api/songs", makeSongsHandler(onlyLoved, cache))
+	mux.HandleFunc("/api/playlists", makePlaylistHandler(onlyLoved, cache))
 	mux.HandleFunc("/tailwind.min.css", serveTailwindCSS)
-
-	slog.Info("Web UI running", "addr", "http://127.0.0.1"+addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		slog.Error("server error", "err", err)
-		os.Exit(1)
+	mux.HandleFunc("/sw.js", serveServiceWorker)
+	mux.HandleFunc("/manifest.webmanifest", serveWebManifest)
+	mux.HandleFunc("/icon.svg", serveAppIcon)
+	if sharing != nil {
+		mux.HandleFunc("/t/{id}", sharing.servePage)
+		mux.HandleFunc("/api/shared-tapes/{id}", sharing.serveTape)
+		mux.HandleFunc("/api/shares", sharing.manageShares)
+		mux.HandleFunc("/api/shares/{id}", sharing.revokeShare)
 	}
+	return mux
+}
+
+func serveEmbeddedAsset(w http.ResponseWriter, r *http.Request, contentType string, content []byte, extraHeaders map[string]string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	for key, value := range extraHeaders {
+		w.Header().Set(key, value)
+	}
+	if r.Method == http.MethodHead {
+		return
+	}
+	if _, err := w.Write(content); err != nil {
+		slog.Error("error writing embedded asset response", "err", err)
+	}
+}
+
+func serveServiceWorker(w http.ResponseWriter, r *http.Request) {
+	serveEmbeddedAsset(w, r, "application/javascript; charset=utf-8", serviceWorkerJS, map[string]string{
+		"Service-Worker-Allowed": "/",
+	})
+}
+
+func serveWebManifest(w http.ResponseWriter, r *http.Request) {
+	serveEmbeddedAsset(w, r, "application/manifest+json; charset=utf-8", webManifest, nil)
+}
+
+func serveAppIcon(w http.ResponseWriter, r *http.Request) {
+	serveEmbeddedAsset(w, r, "image/svg+xml; charset=utf-8", appIcon, nil)
 }
 
 func serveTailwindCSS(w http.ResponseWriter, r *http.Request) {
@@ -231,6 +304,7 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveIndex(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if getClient(r) == nil {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -242,6 +316,7 @@ func serveIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveFAQ(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if getClient(r) == nil {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -261,16 +336,190 @@ func serveConfig(w http.ResponseWriter, r *http.Request) {
 		EndYear   int `json:"endYear"`
 	}
 
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(config{StartYear: configuredStartYear(), EndYear: time.Now().Year()}); err != nil {
+		slog.Error("error encoding config response", "err", err)
+	}
+}
+
+func configuredStartYear() int {
 	startYear := 2015
 	if s := os.Getenv("START_YEAR"); s != "" {
 		if y, err := strconv.Atoi(s); err == nil && y > 1900 && y <= time.Now().Year() {
 			startYear = y
 		}
 	}
+	return startYear
+}
 
+type createPlaylistRequest struct {
+	Year     int      `json:"year"`
+	Name     string   `json:"name"`
+	TrackIDs []string `json:"trackIds"`
+}
+
+type createPlaylistResponse struct {
+	Name       string `json:"name"`
+	SpotifyURL string `json:"spotifyUrl"`
+}
+
+func makePlaylistHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		client := getClient(r)
+		if client == nil {
+			clearSessionCookie(w, r)
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "Your Spotify session is missing or has expired.", "Log in again and retry creating the playlist.")
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "This endpoint only supports POST requests.", "Use the playlist creation form.")
+			return
+		}
+
+		var input createPlaylistRequest
+		if !decodeTapeRequest(w, r, &input) {
+			return
+		}
+		trackIDs, valid := validateTapeSelection(w, input.Year, input.TrackIDs)
+		if !valid {
+			return
+		}
+		input.Name = strings.TrimSpace(input.Name)
+		if input.Name == "" || len([]rune(input.Name)) > 100 {
+			writeAPIError(w, http.StatusBadRequest, "invalid_name", "Playlist names must be between 1 and 100 characters.", "Enter a shorter playlist name.")
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		currentUser, err := client.CurrentUser(ctx)
+		if err != nil {
+			var spotifyErr spotify.Error
+			if errors.As(err, &spotifyErr) && spotifyErr.Status == http.StatusUnauthorized {
+				clearSessionCookie(w, r)
+				writeAPIError(w, http.StatusUnauthorized, "spotify_session_expired", "Spotify rejected the saved session with HTTP 401 Unauthorized.", "Log in again to refresh the Spotify access token, then retry.")
+				return
+			}
+			slog.Error("could not get current user for playlist creation", "err", err)
+			writeAPIError(w, http.StatusBadGateway, "spotify_user_lookup_failed", "Could not verify your Spotify account.", "Try again in a moment.")
+			return
+		}
+
+		if !validateDiscoveredSelection(ctx, w, client, cache, onlyLoved, currentUser.ID, input.Year, trackIDs) {
+			return
+		}
+
+		description := fmt.Sprintf("Yearly discoveries released in %d.", input.Year)
+		playlist, err := client.CreatePlaylistForUser(ctx, currentUser.ID, input.Name, description, false, false)
+		if err != nil {
+			slog.Error("could not create Spotify playlist", "year", input.Year, "err", err)
+			writeAPIError(w, http.StatusBadGateway, "playlist_creation_failed", "Spotify could not create the playlist.", "Check your Spotify connection and try again.")
+			return
+		}
+		for start := 0; start < len(trackIDs); start += 100 {
+			end := min(start+100, len(trackIDs))
+			if _, err := client.AddTracksToPlaylist(ctx, playlist.ID, trackIDs[start:end]...); err != nil {
+				slog.Error("playlist created but tracks could not be added", "playlist", playlist.ID, "err", err)
+				writeAPIPlaylistError(w, http.StatusBadGateway, "playlist_tracks_failed", "Spotify created the playlist, but could not add all selected songs.", "Open the new playlist to inspect it. Creating another playlist will not repair this one.", playlist.ExternalURLs["spotify"])
+				return
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(createPlaylistResponse{
+			Name:       playlist.Name,
+			SpotifyURL: playlist.ExternalURLs["spotify"],
+		}); err != nil {
+			slog.Error("error encoding playlist response", "err", err)
+		}
+	}
+}
+
+func decodeTapeRequest(w http.ResponseWriter, r *http.Request, input any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(input); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The request is not valid JSON.", "Reload the page and try again.")
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The request must contain a single JSON object.", "Reload the page and try again.")
+		return false
+	}
+	return true
+}
+
+func validTrackID(id string) bool {
+	if len(id) != 22 {
+		return false
+	}
+	for _, char := range id {
+		isLetter := char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z'
+		isDigit := char >= '0' && char <= '9'
+		if !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func validateTapeSelection(w http.ResponseWriter, year int, selected []string) ([]spotify.ID, bool) {
+	if year < configuredStartYear() || year > time.Now().Year() {
+		writeAPIError(w, http.StatusBadRequest, "invalid_year", "The requested year is outside the configured range.", "Choose a year shown in the tape selector.")
+		return nil, false
+	}
+	if len(selected) == 0 || len(selected) > 5000 {
+		writeAPIError(w, http.StatusBadRequest, "invalid_tracks", "Select between 1 and 5000 songs.", "Choose at least one song and try again.")
+		return nil, false
+	}
+	seen := make(map[string]bool, len(selected))
+	ids := make([]spotify.ID, 0, len(selected))
+	for _, id := range selected {
+		if !validTrackID(id) || seen[id] {
+			writeAPIError(w, http.StatusBadRequest, "invalid_tracks", "Selected songs must have valid, unique Spotify IDs.", "Reload the year and select songs again.")
+			return nil, false
+		}
+		seen[id] = true
+		ids = append(ids, spotify.ID(id))
+	}
+	return ids, true
+}
+
+func validateDiscoveredSelection(ctx context.Context, w http.ResponseWriter, client *spotify.Client, cache *resultsCache, onlyLoved bool, userID string, year int, ids []spotify.ID) bool {
+	yr := strconv.Itoa(year)
+	discovered, ok := cache.get(userID + ":" + yr)
+	if !ok {
+		playlists := fetchPlaylistsForYear(ctx, client, yr, userID, "")
+		discovered = getDiscoveredTracksWithDetails(ctx, client, playlists, yr, onlyLoved)
+	}
+	allowed := make(map[string]bool, len(discovered))
+	for _, track := range discovered {
+		allowed[track.ID] = true
+	}
+	for _, id := range ids {
+		if !allowed[string(id)] {
+			writeAPIError(w, http.StatusBadRequest, "track_not_in_discoveries", "One or more selected songs are not in this year's discoveries.", "Reload the year and select songs from its tracklist.")
+			return false
+		}
+	}
+	return true
+}
+
+func writeAPIPlaylistError(w http.ResponseWriter, status int, code, message, suggestion, playlistURL string) {
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(config{StartYear: startYear, EndYear: time.Now().Year()}); err != nil {
-		slog.Error("error encoding config response", "err", err)
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(apiErrorResponse{
+		Status:      status,
+		Code:        code,
+		Message:     message,
+		Suggestion:  suggestion,
+		PlaylistURL: playlistURL,
+	}); err != nil {
+		slog.Error("error encoding API error response", "err", err)
 	}
 }
 
@@ -359,6 +608,7 @@ func (c *resultsCache) purge() {
 
 func makeSongsHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
 		client := getClient(r)
 		if client == nil {
 			clearSessionCookie(w, r)

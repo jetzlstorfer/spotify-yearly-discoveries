@@ -3,3 +3,5 @@ mytoken.txt
 log.txt
 /spotify-yearly-discoveries
 .azure
+.data/
+/spotify-yearly-discoveries.exe
