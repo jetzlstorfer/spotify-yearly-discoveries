@@ -202,31 +202,6 @@ func newAuthenticator(r *http.Request) *spotifyauth.Authenticator {
 	return a
 }
 
-func startWebServer(addr string) {
-	onlyLoved, err := strconv.ParseBool(os.Getenv("ONLY_LOVED_SONGS"))
-	if err != nil {
-		onlyLoved = true
-	}
-
-	cache := newResultsCache()
-	shareStore, err := newSharedTapeStore()
-	if err != nil {
-		slog.Error("could not initialize shared tape storage", "err", err)
-		os.Exit(1)
-	}
-	sharing := &tapeSharing{
-		store: shareStore, catalog: newCatalogClient(), discoveries: cache, onlyLoved: onlyLoved,
-	}
-
-	mux := newWebMux(onlyLoved, cache, sharing)
-
-	slog.Info("Web UI running", "addr", "http://127.0.0.1"+addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		slog.Error("server error", "err", err)
-		os.Exit(1)
-	}
-}
-
 func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", serveIndex)
