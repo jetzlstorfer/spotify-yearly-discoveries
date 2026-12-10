@@ -8,7 +8,7 @@ const script = readFileSync(join(__dirname, 'index.html'), 'utf8')
   .match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace(/\n  start\(\);\s*$/, '\n');
 
-function app(path = '/') {
+function app(path = '/', options = {}) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
@@ -28,9 +28,9 @@ function app(path = '/') {
       documentElement:element('html'), body:element('body'),
       querySelectorAll:() => owners
     },
-    window:{addEventListener() {}},
+    window:{addEventListener() {}, indexedDB:options.indexedDB || memoryIndexedDB()},
     location:{pathname:path, origin:'http://127.0.0.1:8080', hostname:'127.0.0.1'},
-    navigator:{onLine:true, serviceWorker:{register:() => { registrations++; return Promise.resolve(); }}},
+    navigator:{onLine:options.online ?? true, serviceWorker:{register:() => { registrations++; return Promise.resolve(); }}},
     matchMedia:() => ({matches:true}),
     CSS:{escape:value => value},
     fetch:() => { throw new Error('Unexpected request'); }
@@ -41,6 +41,75 @@ function app(path = '/') {
     state:runInContext('state', context),
     run:code => runInContext(code, context),
     registrations:() => registrations
+  };
+}
+
+function memoryIndexedDB() {
+  const stores = new Map();
+  return {
+    records:stores,
+    open() {
+      const request = {};
+      setTimeout(() => {
+        const fresh = stores.size === 0;
+        const db = {
+          objectStoreNames:{contains:name => stores.has(name)},
+          createObjectStore(name) { stores.set(name, new Map()); },
+          close() {},
+          transaction(names) {
+            const transaction = {pending:0, completeScheduled:false};
+            const namesList = Array.isArray(names) ? names : [names];
+            const completeIfReady = () => {
+              if (!transaction.pending && !transaction.completeScheduled) {
+                transaction.completeScheduled = true;
+                setTimeout(() => {
+                  if (transaction.pending) {
+                    transaction.completeScheduled = false;
+                    return;
+                  }
+                  transaction.oncomplete?.();
+                }, 0);
+              }
+            };
+            const objectStore = name => {
+              assert.ok(namesList.includes(name));
+              const store = stores.get(name);
+              const operation = fn => {
+                const result = {};
+                transaction.pending++;
+                transaction.completeScheduled = false;
+                setTimeout(() => {
+                  try {
+                    result.result = fn();
+                    result.onsuccess?.();
+                  } catch (error) {
+                    result.error = error;
+                    result.onerror?.();
+                  } finally {
+                    transaction.pending--;
+                    transaction.completeScheduled = false;
+                    completeIfReady();
+                  }
+                }, 0);
+                return result;
+              };
+              return {
+                get:key => operation(() => store.get(key)),
+                getAllKeys:() => operation(() => [...store.keys()]),
+                put:value => operation(() => { store.set(value.key, value); return value.key; }),
+                delete:key => operation(() => store.delete(key))
+              };
+            };
+            transaction.objectStore = objectStore;
+            return transaction;
+          }
+        };
+        request.result = db;
+        if (fresh) request.onupgradeneeded?.();
+        request.onsuccess?.();
+      }, 0);
+      return request;
+    }
   };
 }
 
@@ -111,7 +180,53 @@ test('overlapping year loads do not erase selections or apply an older response'
   assert.deepEqual(Array.from(ui.state.selected), [kept.id]);
 });
 
-test('a shared tape loads without owner APIs or service-worker registration', async () => {
+test('downloaded private tapes reopen from account-scoped storage while offline', async () => {
+  const indexedDB = memoryIndexedDB();
+  const first = app('/', {indexedDB});
+  const track = song('2', 'Saved tape');
+  first.context.fetch = async url => {
+    if (url === '/api/config') return json({startYear:2025, endYear:2026});
+    if (url === '/api/me') return json({userId:'account-one'});
+    if (url === '/api/songs?year=2026') return json([track]);
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  await first.run('start()');
+  assert.equal(first.state.songs[0].name, 'Saved tape');
+  assert.ok(indexedDB.records.get('tapes').has('owner:account-one:2026'));
+
+  const returning = app('/', {indexedDB, online:false});
+  returning.context.fetch = async () => { throw new TypeError('Offline'); };
+  await returning.run('start()');
+  assert.equal(returning.state.userId, 'account-one');
+  assert.equal(returning.state.songs[0].name, 'Saved tape');
+  assert.ok(returning.element('feedback').innerHTML.includes('saved copy'));
+});
+
+test('account changes clear previously cached private tapes', async () => {
+  const indexedDB = memoryIndexedDB();
+  const first = app('/', {indexedDB});
+  first.context.fetch = async url => {
+    if (url === '/api/config') return json({startYear:2025, endYear:2026});
+    if (url === '/api/me') return json({userId:'account-one'});
+    if (url === '/api/songs?year=2026') return json([song('1', 'First account')]);
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  await first.run('start()');
+  assert.ok(indexedDB.records.get('tapes').has('owner:account-one:2026'));
+
+  const second = app('/', {indexedDB});
+  second.context.fetch = async url => {
+    if (url === '/api/config') return json({startYear:2025, endYear:2026});
+    if (url === '/api/me') return json({userId:'account-two'});
+    if (url === '/api/songs?year=2026') return json([song('2', 'Second account')]);
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  await second.run('start()');
+  assert.equal(indexedDB.records.get('tapes').has('owner:account-one:2026'), false);
+  assert.ok(indexedDB.records.get('tapes').has('owner:account-two:2026'));
+});
+
+test('a shared tape loads without owner APIs and registers the generic offline shell', async () => {
   const id = 'a'.repeat(32);
   const ui = app(`/t/${id}`);
   const requests = [];
@@ -121,13 +236,34 @@ test('a shared tape loads without owner APIs or service-worker registration', as
   };
   await ui.run('start()');
   assert.deepEqual(requests, [`/api/shared-tapes/${id}`]);
-  assert.equal(ui.registrations(), 0);
+  assert.equal(ui.registrations(), 1);
   assert.ok(ui.owners.every(node => node.hidden));
   assert.equal(ui.element('viewerActions').hidden, false);
   assert.equal(ui.element('selectionTools').hidden, true);
   assert.equal(ui.element('sortTools').hidden, true);
   assert.ok(!ui.element('tracklist').innerHTML.includes('data-track-id='));
   assert.deepEqual(Array.from(ui.run('sortedSongs()'), track => track.name), ['Zulu', 'Alpha']);
+});
+
+test('a revoked shared tape removes its cached public copy', async () => {
+  const indexedDB = memoryIndexedDB();
+  const id = 'b'.repeat(32);
+  const first = app(`/t/${id}`, {indexedDB});
+  first.context.fetch = async () => json({year:2025, endYear:2026, tracks:[song('2', 'Public track')], unavailable:0});
+  await first.run('start()');
+  assert.ok(indexedDB.records.get('tapes').has(`public:${id}`));
+
+  const offline = app(`/t/${id}`, {indexedDB, online:false});
+  offline.context.fetch = async () => { throw new TypeError('Offline'); };
+  await offline.run('start()');
+  assert.equal(offline.state.songs[0].name, 'Public track');
+  assert.ok(offline.element('feedback').innerHTML.includes('cannot be checked'));
+
+  const revoked = app(`/t/${id}`, {indexedDB});
+  revoked.context.fetch = async () => json({status:404, code:'share_not_found', message:'This shared tape has been revoked.'}, 404);
+  await revoked.run('start()');
+  assert.equal(indexedDB.records.get('tapes').has(`public:${id}`), false);
+  assert.ok(revoked.element('tracklist').innerHTML.includes('has been revoked'));
 });
 
 test('sharing submits only kept songs with consent and blocks a duplicate in-flight request', async () => {

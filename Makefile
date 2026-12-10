@@ -20,6 +20,7 @@ open-playlist:
 
 lint:
 	golangci-lint run ./...
+	golangci-lint run --build-tags azurefunctions ./cmd/spotify-yearly-discoveries
 
 test-web:
 	node --test cmd/spotify-yearly-discoveries/web/*.test.cjs

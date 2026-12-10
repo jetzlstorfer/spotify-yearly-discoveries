@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yearly-discoveries-shell-v1';
+const CACHE_NAME = 'yearly-discoveries-shell-v2';
 const SHELL_URL = '/';
 const STATIC_ASSETS = ['/manifest.webmanifest', '/icon.svg'];
 
@@ -37,7 +37,8 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || request.method !== 'GET') return;
 
-  if (request.mode === 'navigate' && url.pathname === SHELL_URL) {
+  const isAppShellNavigation = url.pathname === SHELL_URL || /^\/t\/[A-Za-z0-9_-]+\/?$/.test(url.pathname);
+  if (request.mode === 'navigate' && isAppShellNavigation) {
     event.respondWith((async () => {
       let response;
       try {
@@ -51,7 +52,7 @@ self.addEventListener('fetch', event => {
           console.warn('Could not read the offline app shell cache.', error);
         }
         return new Response(
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><p>Connect once while signed in to prepare the app shell. Spotify discoveries are not saved offline.</p>',
+          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><p>Connect once to prepare the app shell. Only tapes previously saved on this device are available offline.</p>',
           {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'}}
         );
       }

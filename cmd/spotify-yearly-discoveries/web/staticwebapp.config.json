@@ -1,0 +1,16 @@
+{
+  "routes": [
+    {
+      "route": "/faq",
+      "rewrite": "/faq.html"
+    }
+  ],
+  "navigationFallback": {
+    "rewrite": "/index.html",
+    "exclude": [
+      "/api/*",
+      "/faq",
+      "/faq.html"
+    ]
+  }
+}

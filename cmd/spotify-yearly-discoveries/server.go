@@ -59,38 +59,104 @@ type apiErrorResponse struct {
 	PlaylistURL string `json:"playlistUrl,omitempty"`
 }
 
-// sessionEntry holds a Spotify client together with its expiry time so that
-// the background cleanup goroutine can discard stale sessions.
+// sessionEntry is retained as a fallback for tests that inject custom Spotify clients.
 type sessionEntry struct {
 	client    *spotify.Client
 	expiresAt time.Time
 }
 
-var (
-	sessions    = map[string]*sessionEntry{}
-	oauthStates = map[string]bool{}
-	mu          sync.Mutex
+const (
+	sessionCookieName    = "session"
+	oauthStateCookieName = "oauth_state"
+	sessionMaxAge        = int(functionSessionTTL / time.Second)
+	oauthStateMaxAge     = 600
 )
 
-// cleanExpiredSessions removes all sessions whose TTL has elapsed.
-func cleanExpiredSessions() {
-	mu.Lock()
-	defer mu.Unlock()
-	now := time.Now()
-	for id, s := range sessions {
-		if now.After(s.expiresAt) {
-			delete(sessions, id)
-		}
-	}
-}
+var (
+	sessions      = map[string]*sessionEntry{}
+	mu            sync.Mutex
+	functionState *functionStateStore
+)
 
 func generateRandom() string {
 	return randutil.HexString(16)
 }
 
+type functionSessionContextKey struct{}
+
+type functionSessionContext struct {
+	id     string
+	value  functionSession
+	client *spotify.Client
+}
+
+func withFunctionSession(next http.Handler) http.Handler {
+	if functionState == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var current *functionSessionContext
+		if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
+			session, err := functionState.loadSession(r.Context(), cookie.Value)
+			if err == nil {
+				current = &functionSessionContext{
+					id: cookie.Value, value: session,
+					client: spotify.New(spotifyauth.New().Client(r.Context(), session.Token)),
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				slog.Error("could not load Spotify session", "err", err)
+			}
+		}
+		if current != nil {
+			r = r.WithContext(context.WithValue(r.Context(), functionSessionContextKey{}, current))
+		}
+		next.ServeHTTP(w, r)
+		if current == nil {
+			return
+		}
+		if r.URL.Path == "/api/logout" || r.URL.Path == "/logout" {
+			return
+		}
+		token, err := current.client.Token()
+		if err != nil {
+			slog.Error("could not read refreshed Spotify token", "err", err)
+			return
+		}
+		if token == nil || token.AccessToken == "" {
+			slog.Error("Spotify returned an empty refreshed token")
+			return
+		}
+		current.value.Token = token
+		current.value.ExpiresAt = time.Now().Add(functionSessionTTL)
+		if err := functionState.saveSession(context.WithoutCancel(r.Context()), current.id, current.value); err != nil {
+			slog.Error("could not persist refreshed Spotify token", "err", err)
+		}
+	})
+}
+
+func functionSessionFromRequest(r *http.Request) (*functionSessionContext, bool) {
+	session, ok := r.Context().Value(functionSessionContextKey{}).(*functionSessionContext)
+	return session, ok && session != nil
+}
+
+func cleanExpiredSessions() {
+	mu.Lock()
+	defer mu.Unlock()
+	now := time.Now()
+	for id, session := range sessions {
+		if now.After(session.expiresAt) {
+			delete(sessions, id)
+		}
+	}
+}
+
 func getClient(r *http.Request) *spotify.Client {
-	cookie, err := r.Cookie("session")
-	if err != nil {
+	if session, ok := functionSessionFromRequest(r); ok {
+		return session.client
+	}
+
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil || cookie.Value == "" {
 		return nil
 	}
 	mu.Lock()
@@ -113,7 +179,7 @@ func buildRedirectURI(r *http.Request) string {
 	} else if r.TLS == nil {
 		scheme = "http"
 	}
-	return fmt.Sprintf("%s://%s/callback", scheme, r.Host)
+	return fmt.Sprintf("%s://%s/api/callback", scheme, r.Host)
 }
 
 func requestUsesHTTPS(r *http.Request) bool {
@@ -136,49 +202,20 @@ func newAuthenticator(r *http.Request) *spotifyauth.Authenticator {
 	return a
 }
 
-func startWebServer(addr string) {
-	onlyLoved, err := strconv.ParseBool(os.Getenv("ONLY_LOVED_SONGS"))
-	if err != nil {
-		onlyLoved = true
-	}
-
-	cache := newResultsCache()
-	shareStore, err := newSharedTapeStore()
-	if err != nil {
-		slog.Error("could not initialize shared tape storage", "err", err)
-		os.Exit(1)
-	}
-	sharing := &tapeSharing{
-		store: shareStore, catalog: newCatalogClient(), discoveries: cache, onlyLoved: onlyLoved,
-	}
-
-	// Background goroutine to evict expired sessions.
-	go func() {
-		ticker := time.NewTicker(5 * time.Minute)
-		defer ticker.Stop()
-		for range ticker.C {
-			cleanExpiredSessions()
-		}
-	}()
-
-	mux := newWebMux(onlyLoved, cache, sharing)
-
-	slog.Info("Web UI running", "addr", "http://127.0.0.1"+addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		slog.Error("server error", "err", err)
-		os.Exit(1)
-	}
-}
-
-func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) *http.ServeMux {
+func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", serveIndex)
 	mux.HandleFunc("/faq", serveFAQ)
 	mux.HandleFunc("/login", handleLogin)
 	mux.HandleFunc("/logout", handleLogout)
 	mux.HandleFunc("/callback", handleCallback)
+	mux.HandleFunc("/api/login", handleLogin)
+	mux.HandleFunc("/api/logout", handleLogout)
+	mux.HandleFunc("/api/callback", handleCallback)
 	mux.HandleFunc("/api/config", serveConfig)
+	mux.HandleFunc("/api/me", serveCurrentUser)
 	mux.HandleFunc("/api/songs", makeSongsHandler(onlyLoved, cache))
+	mux.HandleFunc("/api/jobs/{id}", serveDiscoveryJob)
 	mux.HandleFunc("/api/playlists", makePlaylistHandler(onlyLoved, cache))
 	mux.HandleFunc("/tailwind.min.css", serveTailwindCSS)
 	mux.HandleFunc("/sw.js", serveServiceWorker)
@@ -190,7 +227,7 @@ func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) *http.
 		mux.HandleFunc("/api/shares", sharing.manageShares)
 		mux.HandleFunc("/api/shares/{id}", sharing.revokeShare)
 	}
-	return mux
+	return withFunctionSession(mux)
 }
 
 func serveEmbeddedAsset(w http.ResponseWriter, r *http.Request, contentType string, content []byte, extraHeaders map[string]string) {
@@ -235,20 +272,28 @@ func serveTailwindCSS(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie("session"); err == nil {
-		mu.Lock()
-		delete(sessions, cookie.Value)
-		mu.Unlock()
+	if functionState != nil {
+		if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
+			if err := functionState.deleteSession(r.Context(), cookie.Value); err != nil {
+				slog.Error("could not delete Spotify session", "err", err)
+			}
+		}
 	}
 	clearSessionCookie(w, r)
-	http.Redirect(w, r, "/login", http.StatusFound)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request) {
 	state := generateRandom()
-	mu.Lock()
-	oauthStates[state] = true
-	mu.Unlock()
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookieName,
+		Value:    state,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   requestUsesHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   oauthStateMaxAge,
+	})
 
 	auth := newAuthenticator(r)
 	http.Redirect(w, r, auth.AuthURL(state), http.StatusFound)
@@ -256,15 +301,20 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func handleCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.FormValue("state")
-	mu.Lock()
-	valid := oauthStates[state]
-	delete(oauthStates, state)
-	mu.Unlock()
-
-	if !valid {
+	stateCookie, err := r.Cookie(oauthStateCookieName)
+	if err != nil || state == "" || stateCookie.Value != state {
 		http.Error(w, "invalid state", http.StatusForbidden)
 		return
 	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   requestUsesHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
 
 	auth := newAuthenticator(r)
 	tok, err := auth.Token(r.Context(), state, r)
@@ -277,33 +327,37 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 	httpClient := spotifyauth.New().Client(r.Context(), tok)
 	client := spotify.New(httpClient)
 
-	sessionID := generateRandom()
-	mu.Lock()
-	sessions[sessionID] = &sessionEntry{
-		client:    client,
-		expiresAt: time.Now().Add(time.Hour),
+	user, err := client.CurrentUser(r.Context())
+	if err != nil {
+		http.Error(w, "could not verify Spotify account", http.StatusForbidden)
+		slog.Error("current user lookup failed after callback", "err", err)
+		return
 	}
-	mu.Unlock()
+	sessionID := generateRandom()
+	if functionState != nil {
+		if err := functionState.saveSession(r.Context(), sessionID, functionSession{
+			UserID: user.ID, Token: tok, ExpiresAt: time.Now().Add(functionSessionTTL),
+		}); err != nil {
+			http.Error(w, "could not persist session", http.StatusInternalServerError)
+			slog.Error("session persistence failed", "err", err)
+			return
+		}
+	} else {
+		mu.Lock()
+		sessions[sessionID] = &sessionEntry{client: client, expiresAt: time.Now().Add(time.Hour)}
+		mu.Unlock()
+	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
-		Value:    sessionID,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   requestUsesHTTPS(r),
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   3600,
+		Name: sessionCookieName, Value: sessionID, Path: "/", HttpOnly: true,
+		Secure: requestUsesHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: sessionMaxAge,
 	})
 
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func serveIndex(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if getClient(r) == nil {
-		http.Redirect(w, r, "/login", http.StatusFound)
-		return
-	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if _, err := w.Write(indexHTML); err != nil {
 		slog.Error("error writing index response", "err", err)
@@ -311,11 +365,7 @@ func serveIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveFAQ(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if getClient(r) == nil {
-		http.Redirect(w, r, "/login", http.StatusFound)
-		return
-	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if _, err := w.Write(faqHTML); err != nil {
 		slog.Error("error writing FAQ response", "err", err)
@@ -335,6 +385,61 @@ func serveConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(config{StartYear: configuredStartYear(), EndYear: time.Now().Year()}); err != nil {
 		slog.Error("error encoding config response", "err", err)
+	}
+}
+
+func serveCurrentUser(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	client := getClient(r)
+	if client == nil {
+		clearSessionCookie(w, r)
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "Your Spotify session is missing or has expired.", "Log in again to load your tapes.")
+		return
+	}
+	user, err := client.CurrentUser(r.Context())
+	if err != nil {
+		slog.Error("could not load current Spotify user", "err", err)
+		writeAPIError(w, http.StatusBadGateway, "spotify_user_lookup_failed", "Could not verify your Spotify account.", "Try again in a moment.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(struct {
+		UserID string `json:"userId"`
+	}{UserID: user.ID}); err != nil {
+		slog.Error("could not encode Spotify user response", "err", err)
+	}
+}
+
+func serveDiscoveryJob(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "This endpoint only supports GET requests.", "Check the scan status from the tape shelf.")
+		return
+	}
+	session, ok := functionSessionFromRequest(r)
+	if !ok {
+		clearSessionCookie(w, r)
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "Your Spotify session is missing or has expired.", "Log in again to check the scan.")
+		return
+	}
+	if functionState == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "jobs_unavailable", "Background discovery scans are unavailable.", "Try again later.")
+		return
+	}
+	job, err := functionState.loadJob(r.Context(), r.PathValue("id"))
+	if err != nil || job.UserID != session.value.UserID {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("could not load discovery job", "err", err)
+			writeAPIError(w, http.StatusServiceUnavailable, "job_status_unavailable", "Could not read the scan status.", "Try again in a moment.")
+			return
+		}
+		writeAPIError(w, http.StatusNotFound, "job_not_found", "This discovery scan is unavailable.", "Start the year scan again.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(jobResponse(job)); err != nil {
+		slog.Error("could not encode discovery job response", "err", err)
 	}
 }
 
@@ -487,7 +592,23 @@ func validateTapeSelection(w http.ResponseWriter, year int, selected []string) (
 func validateDiscoveredSelection(ctx context.Context, w http.ResponseWriter, client *spotify.Client, cache *resultsCache, onlyLoved bool, userID string, year int, ids []spotify.ID) bool {
 	yr := strconv.Itoa(year)
 	discovered, ok := cache.get(userID + ":" + yr)
+	if !ok && functionState != nil {
+		var err error
+		discovered, err = functionState.loadDiscoveries(ctx, userID, year)
+		if err == nil {
+			cache.set(userID+":"+yr, discovered, time.Hour)
+			ok = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			slog.Error("could not load durable discovery result", "year", year, "err", err)
+			writeAPIError(w, http.StatusServiceUnavailable, "discovery_cache_unavailable", "Could not verify the selected songs.", "Reload this year's discoveries and try again.")
+			return false
+		}
+	}
 	if !ok {
+		if functionState != nil {
+			writeAPIError(w, http.StatusConflict, "discovery_scan_required", "This year's discovery scan is missing or expired.", "Load the year again, wait for the scan to finish, and retry.")
+			return false
+		}
 		playlists := fetchPlaylistsForYear(ctx, client, yr, userID, "")
 		discovered = getDiscoveredTracksWithDetails(ctx, client, playlists, yr, onlyLoved)
 	}
@@ -535,7 +656,7 @@ func writeAPIError(w http.ResponseWriter, status int, code, message, suggestion 
 // must complete the Spotify login flow again.
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
+		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
@@ -638,6 +759,11 @@ func makeSongsHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
 			)
 			return
 		}
+		year, err := strconv.Atoi(yr)
+		if err != nil || year < configuredStartYear() || year > time.Now().Year() {
+			writeAPIError(w, http.StatusBadRequest, "invalid_year", "The requested year is outside the configured range.", "Choose a year shown in the tape selector.")
+			return
+		}
 
 		// Impose a per-request deadline so a slow Spotify API cannot block
 		// the handler goroutine indefinitely.
@@ -677,6 +803,37 @@ func makeSongsHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(cached); err != nil {
 				slog.Error("error encoding cached response", "err", err)
+			}
+			return
+		}
+		if functionState != nil {
+			if cached, err := functionState.loadDiscoveries(ctx, currentUser.ID, year); err == nil {
+				cache.set(cacheKey, cached, time.Hour)
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(cached); err != nil {
+					slog.Error("error encoding durable cached response", "err", err)
+				}
+				return
+			} else if !errors.Is(err, os.ErrNotExist) {
+				slog.Error("could not load durable discovery cache", "year", year, "err", err)
+				writeAPIError(w, http.StatusServiceUnavailable, "discovery_cache_unavailable", "Could not read the saved discovery tape.", "Try again in a moment.")
+				return
+			}
+			session, ok := functionSessionFromRequest(r)
+			if !ok {
+				writeAPIError(w, http.StatusUnauthorized, "unauthorized", "Your Spotify session is missing or has expired.", "Log in again and retry loading the year.")
+				return
+			}
+			job, err := functionState.enqueueDiscovery(ctx, currentUser.ID, session.id, year)
+			if err != nil {
+				slog.Error("could not enqueue Spotify discovery scan", "year", year, "err", err)
+				writeAPIError(w, http.StatusServiceUnavailable, "discovery_queue_unavailable", "Could not start the discovery scan.", "Try again in a moment.")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			if err := json.NewEncoder(w).Encode(jobResponse(job)); err != nil {
+				slog.Error("error encoding queued discovery response", "err", err)
 			}
 			return
 		}
