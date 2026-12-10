@@ -21,6 +21,19 @@ Here are my playlists for [2022](https://open.spotify.com/playlist/4AJnjP36kH39g
 - Have [Go](https://go.dev/) 1.27+ ready on your machine **or** use the provided [Docker](#docker) image
 - Adapt values in the `env` file and copy or rename it to `.env`
 
+### Develop with Podman
+
+The Dev Container includes Go, Make, Node 24, the same golangci-lint release as CI, Azure CLI/Bicep, Functions Core Tools, and Azurite. It needs neither Docker-in-Docker nor host credential mounts. On Windows, start your existing machine with `podman machine start`, set the VS Code user setting `"dev.containers.dockerPath": "podman"`, then choose **Dev Containers: Reopen in Container**. If your network requires an npm proxy, set `NPM_CONFIG_REGISTRY` before launching VS Code or the CLI.
+
+With the Dev Container CLI, the equivalent from the repository root is:
+
+```shell
+devcontainer up --docker-path podman --workspace-folder .
+devcontainer exec --docker-path podman --workspace-folder . make lint
+```
+
+In the container, `go test ./...`, `go test -tags azurefunctions ./cmd/spotify-yearly-discoveries`, and `make test-web` cover the two Go builds and frontend. `make serve` uses the workspace's ignored `.env` and serves the UI at `http://127.0.0.1:8080`. Leave host port 8080 free so the Spotify redirect URI works without changes. Azurite can emulate storage, but it does not emulate Azure managed identity or a linked Static Web Apps backend.
+
 ## Environment variables
 
 ```
