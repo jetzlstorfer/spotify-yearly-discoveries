@@ -1,3 +1,5 @@
+//go:build !azurefunctions
+
 package main
 
 import (
@@ -9,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
-	"strings"
 
 	"github.com/zmb3/spotify/v2"
 	spotifyauth "github.com/zmb3/spotify/v2/auth"
@@ -105,8 +106,6 @@ func main() {
 	slog.Info("songs added to playlist", "count", updatedPlaylist.Tracks.Total)
 }
 
-const pageLimit = 100
-
 func getDiscoveredSongsFromPlaylists(ctx context.Context, client *spotify.Client, playlistsToConsider []spotify.SimplePlaylist, onlyLoved bool) []spotify.ID {
 	var yearlyDiscovery []spotify.ID
 	trackLimit := 50
@@ -164,29 +163,6 @@ func addTracksToPlaylist(ctx context.Context, client *spotify.Client, tracks []s
 		}
 	}
 	return nil
-}
-
-// trackIsFromYear reports whether the track's album was released in yr.
-// It uses HasPrefix so "2025" matches "2025-03-15" but not, say, "12025".
-// Returns false for non-track items (e.g. episodes) where Track.Track is nil.
-func trackIsFromYear(item spotify.PlaylistItem, yr string) bool {
-	if item.Track.Track == nil {
-		return false
-	}
-	return strings.HasPrefix(item.Track.Track.Album.ReleaseDate, yr)
-}
-
-func removeDuplicateValues(slice []spotify.ID) []spotify.ID {
-	keys := make(map[spotify.ID]struct{})
-	list := []spotify.ID{}
-
-	for _, entry := range slice {
-		if _, value := keys[entry]; !value {
-			keys[entry] = struct{}{}
-			list = append(list, entry)
-		}
-	}
-	return list
 }
 
 // getAddedTracks filters tracksToCheck to only those saved to the user's
