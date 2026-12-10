@@ -67,30 +67,16 @@ resource tapeStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
 }
 
-resource tapeFileService 'Microsoft.Storage/storageAccounts/fileServices@2023-05-01' = {
+resource tapeBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
   parent: tapeStorage
   name: 'default'
 }
 
-resource tapeShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = {
-  parent: tapeFileService
+resource tapeContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: tapeBlobService
   name: 'tapes'
   properties: {
-    enabledProtocols: 'SMB'
-    shareQuota: 5
-  }
-}
-
-resource tapeMount 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
-  parent: containerAppEnv
-  name: 'shared-tapes'
-  properties: {
-    azureFile: {
-      accountName: tapeStorage.name
-      accountKey: tapeStorage.listKeys().keys[0].value
-      shareName: tapeShare.name
-      accessMode: 'ReadWrite'
-    }
+    publicAccess: 'None'
   }
 }
 
@@ -99,6 +85,19 @@ resource tapeMount 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: '${appName}-identity'
   location: location
+}
+
+resource tapeContributorRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(tapeContainer.id, identity.id, 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
+  scope: tapeContainer
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId(
+      'Microsoft.Authorization/roleDefinitions',
+      'ba92f5b4-2d11-453d-a403-e96b0029c9fe' // Storage Blob Data Contributor
+    )
+  }
 }
 
 // ACR Pull role assignment so the Container App can pull images
@@ -121,4 +120,6 @@ output acrLoginServer string = acr.properties.loginServer
 output acrName string = acr.name
 output environmentId string = containerAppEnv.id
 output identityId string = identity.id
+output identityClientId string = identity.properties.clientId
+output shareBlobEndpoint string = tapeStorage.properties.primaryEndpoints.blob
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = acr.properties.loginServer

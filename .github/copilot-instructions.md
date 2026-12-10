@@ -15,7 +15,7 @@ This is a Go application with two modes of operation, sharing core logic:
 
 - **Batch mode** (`make run`): Scans the user's Spotify playlists for songs released in a given year, filters by library status, and populates a target playlist. Configured entirely via environment variables (see `env` file).
 - **Web mode** (`make serve` / `-web` flag): OAuth-based mixtape UI for browsing yearly discoveries, publishing read-only tapes, and explicitly creating new private playlists. Uses `//go:embed` for static assets from `cmd/spotify-yearly-discoveries/web/`.
-- Web writes are explicit: users can confirm a new private Spotify playlist or publish a read-only website tape. Shared selections persist in `SHARE_DATA_DIR`; Spotify song metadata and OAuth tokens are not stored there.
+- Web writes are explicit: users can confirm a new private Spotify playlist or publish a read-only website tape. Shared selections persist in local `SHARE_DATA_DIR` or private Azure Blob Storage when `SHARE_BLOB_ENDPOINT` is configured; share records never include Spotify metadata or OAuth tokens.
 
 ### Code layout
 
@@ -23,6 +23,7 @@ This is a Go application with two modes of operation, sharing core logic:
 - `cmd/get-token/` — Standalone helper that runs a local OAuth flow on port 8888 to obtain and save a Spotify token for batch mode.
 - `internal/randutil/` — Crypto-random hex string helper used by both commands.
 - `cmd/spotify-yearly-discoveries/shared_tapes.go` — Durable share records, owner-only management, and public read-only tape pages. Public song metadata is fetched with app-only Spotify credentials.
+- `cmd/spotify-yearly-discoveries/shared_tapes_blob.go` — Blob-backed share persistence using the app's user-assigned managed identity; works in Azure Container Apps Express without file mounts.
 - `infra/` — Azure Bicep templates for Container Apps deployment.
 
 ### Spotify API interaction

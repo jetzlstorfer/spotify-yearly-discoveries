@@ -48,7 +48,7 @@ func TestTapeStorePersistsSelectionAndEnforcesOwnership(t *testing.T) {
 	}
 	owner := tapeOwner("owner")
 	ids := []spotify.ID{"1234567890123456789012", "2234567890123456789012"}
-	tape, err := store.create(owner, 2025, ids)
+	tape, err := store.create(t.Context(), owner, 2025, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestTapeStorePersistsSelectionAndEnforcesOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := reopened.get(tape.ID)
+	stored, err := reopened.get(t.Context(), tape.ID)
 	if err != nil || !slices.Equal(stored.TrackIDs, ids) {
 		t.Fatalf("reopened tape = %+v, error = %v", stored, err)
 	}
@@ -77,25 +77,25 @@ func TestTapeStorePersistsSelectionAndEnforcesOwnership(t *testing.T) {
 		owner string
 		count int
 	}{{owner, 1}, {tapeOwner("other"), 0}} {
-		tapes, err := reopened.list(ownerCase.owner)
+		tapes, err := reopened.list(t.Context(), ownerCase.owner)
 		if err != nil || len(tapes) != ownerCase.count {
 			t.Fatalf("list returned %d tapes, want %d; error = %v", len(tapes), ownerCase.count, err)
 		}
 	}
-	if err := reopened.revoke(tape.ID, tapeOwner("other")); !errors.Is(err, os.ErrNotExist) {
+	if err := reopened.revoke(t.Context(), tape.ID, tapeOwner("other")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("other owner revoke error = %v", err)
 	}
-	if _, err := reopened.get(tape.ID); err != nil {
+	if _, err := reopened.get(t.Context(), tape.ID); err != nil {
 		t.Fatalf("other owner removed the tape: %v", err)
 	}
-	if err := reopened.revoke(tape.ID, owner); err != nil {
+	if err := reopened.revoke(t.Context(), tape.ID, owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.get(tape.ID); !errors.Is(err, os.ErrNotExist) {
+	if _, err := store.get(t.Context(), tape.ID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("revoked tape remains available: %v", err)
 	}
 	for _, id := range []string{"../outside", strings.Repeat("a", 31), strings.Repeat("A", 32)} {
-		if _, err := store.get(id); !errors.Is(err, os.ErrNotExist) {
+		if _, err := store.get(t.Context(), id); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("invalid ID %q was accepted: %v", id, err)
 		}
 	}
@@ -138,7 +138,7 @@ func TestShareCreationRequiresConsentAndSelectedDiscoveries(t *testing.T) {
 			if w.Header().Get("Cache-Control") != "private, no-store" {
 				t.Error("share response may be cached")
 			}
-			tapes, err := sharing.store.list(tapeOwner("owner"))
+			tapes, err := sharing.store.list(t.Context(), tapeOwner("owner"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +172,7 @@ func TestSharedTapePublicReadRefreshAndRevocation(t *testing.T) {
 		return testSpotifyResponse(req, http.StatusOK, fmt.Sprintf(`{"tracks":[{"id":"1234567890123456789012","name":"Revision %d","artists":[],"album":{"name":"Album","release_date":"2025-01-01"}},null]}`, catalogCalls)), nil
 	})})
 	sharing := testTapeSharing(t, catalog)
-	tape, err := sharing.store.create(tapeOwner("owner"), 2025, []spotify.ID{"1234567890123456789012", "2234567890123456789012"})
+	tape, err := sharing.store.create(t.Context(), tapeOwner("owner"), 2025, []spotify.ID{"1234567890123456789012", "2234567890123456789012"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestSharedTapeCatalogBatching(t *testing.T) {
 	for i := range ids {
 		ids[i] = spotify.ID(fmt.Sprintf("%022d", i))
 	}
-	tape, err := sharing.store.create(tapeOwner("owner"), 2025, ids)
+	tape, err := sharing.store.create(t.Context(), tapeOwner("owner"), 2025, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,12 +273,12 @@ func TestSharedTapeCatalogBatching(t *testing.T) {
 
 func TestSharedTapeRevocationDuringMetadataFetch(t *testing.T) {
 	sharing := testTapeSharing(t, nil)
-	tape, err := sharing.store.create(tapeOwner("owner"), 2025, []spotify.ID{"1234567890123456789012"})
+	tape, err := sharing.store.create(t.Context(), tapeOwner("owner"), 2025, []spotify.ID{"1234567890123456789012"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sharing.catalog = spotify.New(&http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		if err := sharing.store.revoke(tape.ID, tape.Owner); err != nil {
+		if err := sharing.store.revoke(req.Context(), tape.ID, tape.Owner); err != nil {
 			return nil, err
 		}
 		return testSpotifyResponse(req, http.StatusOK, `{"tracks":[{"id":"1234567890123456789012","name":"Must not be published"}]}`), nil
@@ -297,7 +297,7 @@ func TestSharedTapeDoesNotHideCatalogFailures(t *testing.T) {
 				return testSpotifyResponse(req, http.StatusOK, body), nil
 			})})
 			sharing := testTapeSharing(t, catalog)
-			tape, err := sharing.store.create(tapeOwner("owner"), 2025, []spotify.ID{"1234567890123456789012"})
+			tape, err := sharing.store.create(t.Context(), tapeOwner("owner"), 2025, []spotify.ID{"1234567890123456789012"})
 			if err != nil {
 				t.Fatal(err)
 			}

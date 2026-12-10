@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,11 +143,7 @@ func startWebServer(addr string) {
 	}
 
 	cache := newResultsCache()
-	shareDirectory := os.Getenv("SHARE_DATA_DIR")
-	if shareDirectory == "" {
-		shareDirectory = filepath.Join(".data", "shares")
-	}
-	shareStore, err := newTapeStore(shareDirectory)
+	shareStore, err := newSharedTapeStore()
 	if err != nil {
 		slog.Error("could not initialize shared tape storage", "err", err)
 		os.Exit(1)
