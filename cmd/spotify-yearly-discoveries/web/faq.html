@@ -22,10 +22,9 @@
       max-width: 64rem;
       border-radius: 2rem;
       border: 1px solid rgba(255, 255, 255, 0.1);
-      background: rgba(255, 255, 255, 0.05);
+      background: #17131f;
       padding: 2rem 1.5rem;
-      box-shadow: 0 0 60px rgba(29, 185, 84, 0.15);
-      backdrop-filter: blur(12px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
     }
     .faq-back {
       position: absolute;
@@ -123,14 +122,8 @@
       transform: rotate(45deg);
     }
 
-    .faq-answer {
-      max-height: 0;
-      overflow: hidden;
-      transition: max-height 0.35s ease;
-    }
-    .faq-item.open .faq-answer {
-      max-height: 1500px;
-    }
+    .faq-answer { display: none; }
+    .faq-item.open .faq-answer { display: block; }
     .faq-body {
       margin-top: 1.25rem;
       padding-top: 1.25rem;
@@ -297,7 +290,7 @@
           <div>
             <div class="faq-subbox">
               <p class="label">🌐 Web Mode</p>
-              <p>Browse your yearly discoveries interactively in your browser. Filter by year, sort songs different ways, and explore without modifying your playlists.</p>
+              <p>Browse discoveries by release year, sort the tracklist, and choose which songs to keep. Record to Spotify creates a new private playlist after you confirm; it does not edit existing playlists. Share my tape instead creates a read-only website link with the currently kept songs, without creating a Spotify playlist.</p>
             </div>
             <div class="faq-subbox">
               <p class="label">⚙️ Batch Mode</p>
@@ -357,8 +350,10 @@
             <li>Metadata about those songs (title, artist, release date, album art)</li>
             <li>Your library status for those songs</li>
           </ul>
-          <p><span class="hl">Data storage:</span> The web app stores session information in memory only—nothing is saved to a database. Once you log out or close the app, your session is cleared.</p>
-          <p><span class="hl">Spotify playlists:</span> In batch mode, the app can modify your playlists, but only if you explicitly configure it to do so.</p>
+          <p><span class="hl">Data storage:</span> A service worker may save the identity-free app shell (HTML, manifest, and icon) in this browser so it can reopen offline. The app does not persist Spotify discoveries or API responses in browser storage. OAuth session information stays in server memory and expires after an hour; logging out clears it immediately. A year already loaded in an open tab may remain visible in memory until that tab is closed or reloaded.</p>
+          <p><span class="hl">Spotify playlists:</span> Batch mode modifies its configured target playlist. Web mode creates a new private playlist only after you confirm; it does not modify existing playlists.</p>
+          <p><span class="hl">Shared tapes:</span> Sharing requires a separate confirmation. Anyone with the link can view and forward the selected year's tape without signing in. The shared selection stays fixed until you revoke its link in Manage shared tapes; logging out does not revoke it. The server stores selected track IDs, a hashed owner reference, year, creation time, and random share ID. It fetches song metadata from Spotify when a shared page is opened rather than storing permanent metadata copies. Account details, source playlist names, skipped songs, and other years are not shared.</p>
+          <p><span class="hl">Removing a share:</span> Sign in with the same Spotify account, open Manage shared tapes, and revoke the link. This deletes its selection record and blocks subsequent access. It cannot recall content someone already viewed or copied. Shared tapes require a connection and are not saved by the offline app shell.</p>
         </div>
       </div>
     </div>
@@ -375,7 +370,7 @@
           <ul>
             <li><span class="hl">Read your playlists</span> — To find songs you've added</li>
             <li><span class="hl">Read your library</span> — To see which songs you've marked as favorites</li>
-            <li><span class="hl">Modify playlists</span> — Only used in batch mode, if configured</li>
+            <li><span class="hl">Modify playlists</span> — Used in batch mode, and only in web mode when you confirm creation of a new private playlist</li>
           </ul>
           <p>These permissions are requested by Spotify, not by us. We only use them to provide the functionality you've configured.</p>
         </div>

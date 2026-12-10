@@ -1,7 +1,7 @@
 include .env
 export
 
-.PHONY: token run build serve open-browser lint
+.PHONY: token run build serve open-browser lint test-web
 
 token:
 	go run ./cmd/get-token
@@ -20,3 +20,6 @@ open-playlist:
 
 lint:
 	golangci-lint run ./...
+
+test-web:
+	node --test cmd/spotify-yearly-discoveries/web/*.test.cjs

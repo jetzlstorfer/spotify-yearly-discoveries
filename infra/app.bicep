@@ -79,6 +79,12 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             cpu: json('0.25')
             memory: '0.5Gi'
           }
+          volumeMounts: [
+            {
+              volumeName: 'shared-tapes'
+              mountPath: '/data/shared-tapes'
+            }
+          ]
           env: [
             {
               name: 'SPOTIFY_ID'
@@ -92,7 +98,18 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               name: 'ONLY_LOVED_SONGS'
               value: onlyLovedSongs
             }
+            {
+              name: 'SHARE_DATA_DIR'
+              value: '/data/shared-tapes'
+            }
           ]
+        }
+      ]
+      volumes: [
+        {
+          name: 'shared-tapes'
+          storageType: 'AzureFile'
+          storageName: 'shared-tapes'
         }
       ]
       scale: {

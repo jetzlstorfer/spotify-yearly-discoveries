@@ -2,290 +2,1302 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Yearly Discoveries</title>
-  <link rel="stylesheet" href="/tailwind.min.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Yearly Discoveries Mixtape</title>
+  <meta name="theme-color" content="#00b3a4" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Permanent+Marker&family=Silkscreen:wght@400;700&family=Special+Elite&display=swap" rel="stylesheet" />
   <style>
-    #yearBar {
-      overflow-x: auto;
-      -ms-overflow-style: none;
-      scrollbar-width: none;
+    :root {
+      --ink: #1b1030;
+      --desk: #00b3a4;
+      --paper: #fff9d6;
+      --tape: #ffeb3b;
+      --accent: #ff2d87;
+      --accent-secondary: #00b3a4;
+      --desk-ink: #000;
+      --button-ink: #000;
+      color-scheme: light;
     }
-    #yearBar::-webkit-scrollbar {
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0;
+      color: var(--ink);
+      background-color: var(--desk);
+      background-image:
+        linear-gradient(0deg, rgba(0, 0, 0, .07) 0 2px, transparent 2px 38px),
+        linear-gradient(90deg, rgba(0, 0, 0, .04) 0 2px, transparent 2px 38px);
+      font-family: "Special Elite", "Courier New", monospace;
+      transition: background-color .35s;
+    }
+
+    button, input { color: inherit; font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible, input:focus-visible {
+      outline: 3px solid #fff;
+      outline-offset: 3px;
+      box-shadow: 0 0 0 5px var(--ink);
+    }
+    a { color: inherit; }
+    .brand, .head-links, .shelf-heading, .shelf-tip, .spotify-credit { color: var(--desk-ink); }
+
+    .site-head, .workbench, .year-shelf {
+      width: min(1120px, calc(100% - 40px));
+      margin-inline: auto;
+    }
+    .connection-note {
+      width: min(1120px, calc(100% - 40px));
+      margin: 12px auto 0;
+      padding: 10px 12px;
+      border: 3px dashed var(--ink);
+      background: var(--paper);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .connection-note[hidden] { display: none; }
+
+    .site-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 20px;
+      padding: max(18px, env(safe-area-inset-top)) 0 0;
+    }
+    .brand {
+      margin: 0;
+      font: 400 22px/1.1 "Permanent Marker", cursive;
+      transform: rotate(-1deg);
+    }
+    .head-links { display: flex; gap: 14px; font-size: 13px; }
+    .head-links a { text-underline-offset: 3px; }
+
+    .workbench {
+      display: grid;
+      grid-template-columns: minmax(0, .96fr) minmax(0, 1.04fr);
+      align-items: start;
+      gap: 34px;
+      padding: 28px 0 26px;
+    }
+
+    .deck-column { min-width: 0; }
+    .cassette {
+      position: relative;
+      padding: 14px;
+      border: 4px solid var(--ink);
+      border-radius: 16px;
+      background: var(--tape);
+      box-shadow: 8px 8px 0 var(--ink);
+      transform: rotate(-1.5deg);
+      transition: background-color .3s;
+    }
+    .cassette-label {
+      position: relative;
+      overflow: hidden;
+      padding: 10px 14px 18px;
+      border: 3px solid var(--ink);
+      border-radius: 8px;
+      background-color: var(--paper);
+      background-image: repeating-linear-gradient(
+        transparent 0 24px,
+        color-mix(in srgb, var(--accent) 37%, transparent) 24px 26px
+      );
+    }
+    .label-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10px;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .cassette-label h1 {
+      margin: 8px 0 4px;
+      color: var(--ink);
+      font: 400 clamp(2rem, 5vw, 3.25rem)/1 "Permanent Marker", cursive;
+      letter-spacing: -.025em;
+      overflow-wrap: anywhere;
+      transform: rotate(-1deg);
+    }
+    .cassette-label p {
+      margin: 6px 0 0;
+      font: 400 15px/1.35 "Permanent Marker", cursive;
+    }
+    .window {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 58px;
+      margin: 14px 32px 0;
+      padding: 0 13px;
+      border: 3px solid var(--ink);
+      border-radius: 40px;
+      background: var(--ink);
+    }
+    .reel {
+      z-index: 1;
+      width: 40px;
+      height: 40px;
+      border: 3px solid white;
+      border-radius: 50%;
+      background-color: #f3efe0;
+      background-image: conic-gradient(
+        var(--ink) 0 12%, transparent 12% 33%, var(--ink) 33% 45%,
+        transparent 45% 66%, var(--ink) 66% 78%, transparent 78%
+      );
+      animation: spin 3.2s linear infinite;
+    }
+    .reel.reverse { animation-direction: reverse; }
+    .loading .reel { animation-duration: .55s; }
+    .tape-ribbon {
+      position: absolute;
+      left: 67px;
+      right: 67px;
+      height: 5px;
+      background: #765432;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .counter-wrap { text-align: center; }
+    .counter {
+      display: inline-block;
+      margin-top: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      color: var(--paper);
+      background: var(--ink);
+      font: 400 12px "Silkscreen", monospace;
+      letter-spacing: .06em;
+    }
+
+    .tape-meter { margin-top: 19px; }
+    .meter-track {
+      display: flex;
+      overflow: hidden;
+      height: 20px;
+      border: 3px solid var(--ink);
+      border-radius: 4px;
+      background: var(--paper);
+    }
+    .meter-a, .meter-b {
+      height: 100%;
+      background: repeating-linear-gradient(90deg, var(--accent) 0 8px, color-mix(in srgb, var(--accent) 55%, white) 8px 10px);
+    }
+    .meter-b {
+      background: repeating-linear-gradient(90deg, var(--accent-secondary) 0 8px, color-mix(in srgb, var(--accent-secondary) 55%, white) 8px 10px);
+    }
+    .meter-copy {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 5px;
+      font-size: 11px;
+    }
+    .record-button {
+      width: 100%;
+      margin-top: 15px;
+      padding: 11px 14px;
+      border: 4px solid var(--ink);
+      border-radius: 10px;
+      color: var(--button-ink);
+      background: var(--accent);
+      box-shadow: 0 6px 0 var(--ink);
+      font-size: 18px;
+      letter-spacing: .04em;
+      transition: transform .12s, box-shadow .12s, background-color .2s;
+    }
+    .record-button:hover:not(:disabled) { filter: brightness(1.06); }
+    .record-button:active:not(:disabled) { transform: translateY(5px); box-shadow: 0 1px 0 var(--ink); }
+    .record-button:disabled { cursor: not-allowed; background: #777; box-shadow: 0 4px 0 var(--ink); text-shadow: none; }
+    .record-button::before { content: "● "; color: #fff700; }
+    .feedback {
       display: none;
+      margin-top: 14px;
+      padding: 11px 13px;
+      border: 3px solid var(--ink);
+      background: var(--paper);
+      font-size: 13px;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
     }
-    #yearBar > * {
-      flex-shrink: 0;
+    .feedback.visible { display: block; }
+    .feedback.error { background: #ffe0df; }
+    .feedback a { font-weight: 700; }
+
+    .track-paper {
+      min-width: 0;
+      min-height: 360px;
+      padding: 17px 18px 18px;
+      border: 3px solid var(--ink);
+      background-color: var(--paper);
+      background-image: linear-gradient(90deg, var(--accent) 0 8px, transparent 8px);
+      box-shadow: 8px 8px 0 var(--ink);
+      transform: rotate(.8deg);
     }
-    @media (min-width: 640px) {
-      #yearBar {
-        flex-wrap: wrap;
-        justify-content: center;
-        overflow-x: visible;
+    .paper-title {
+      margin: 0 0 4px 10px;
+      font: 400 25px/1.15 "Permanent Marker", cursive;
+    }
+    .selection-tools {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 5px 0 12px 10px;
+      font-size: 11px;
+    }
+    .selection-tools button, .sort-tools button {
+      padding: 3px 8px;
+      border: 2px solid var(--ink);
+      background: white;
+      font-size: 11px;
+    }
+    .selection-tools button:hover, .sort-tools button:hover { background: #f5eafa; }
+    .selection-tools .selection-count { margin-left: auto; }
+    .side-heading {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 11px 0 3px 10px;
+      padding-bottom: 3px;
+      border-bottom: 2px solid var(--ink);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .track-row {
+      display: grid;
+      grid-template-columns: 44px 24px 38px minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 7px;
+      min-height: 44px;
+      padding: 4px 0 4px 10px;
+      border-bottom: 1px dotted #1b103066;
+    }
+    .track-row.shared-track { grid-template-columns: 24px 38px minmax(0, 1fr) auto auto; }
+    .track-toggle { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+    .track-row:hover { background: #fffdf0; }
+    .track-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+    .track-row .number { color: var(--ink); font-size: 12px; font-weight: 700; text-align: right; }
+    .track-row img, .cover-placeholder {
+      display: block;
+      width: 36px;
+      height: 36px;
+      border: 1px solid var(--ink);
+      object-fit: cover;
+      background: #dacba9;
+    }
+    .cover-placeholder { display: grid; place-items: center; font-size: 17px; }
+    .track-info { min-width: 0; }
+    a.track-info { display: flex; flex-direction: column; justify-content: center; min-height: 44px; text-decoration: none; }
+    a.track-info:hover .track-name { text-decoration: underline; text-underline-offset: 3px; }
+    .track-name { display: block; overflow: hidden; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .track-artist { display: block; overflow: hidden; color: #514762; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .track-date { color: #514762; font-size: 10px; white-space: nowrap; }
+    .track-duration { color: #514762; font-size: 10px; white-space: nowrap; }
+    .track-row.excluded .track-name { color: #514762; text-decoration: line-through; }
+    .sort-tools { display: flex; align-items: center; gap: 5px; margin: 13px 0 0 10px; font-size: 11px; }
+    .sort-tools button[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
+    .empty-state, .loading-state, .error-state {
+      margin: 24px 10px;
+      font-size: 13px;
+      line-height: 1.7;
+    }
+    .empty-state strong {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--ink);
+      font: 400 20px "Permanent Marker", cursive;
+    }
+    .skeleton {
+      height: 36px;
+      margin: 8px 10px;
+      background: repeating-linear-gradient(90deg, #1b103014 0 12px, #1b103008 12px 24px);
+    }
+    .error-state { color: #7a1010; }
+    .error-state a { font-weight: 700; }
+    .error-state button { min-height: 44px; margin-top: 8px; padding: 6px 12px; }
+
+    .year-shelf { padding: 8px 0 max(54px, env(safe-area-inset-bottom)); }
+    .shelf-heading {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 9px;
+      font-size: 11px;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .shelf-heading::after {
+      content: "";
+      flex: 1;
+      border-top: 3px dashed var(--ink);
+      opacity: .45;
+    }
+    .year-rack {
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+      overflow-x: auto;
+      padding: 13px 6px 16px;
+      scrollbar-width: thin;
+    }
+    .year-case {
+      position: relative;
+      display: flex;
+      flex: none;
+      flex-direction: column;
+      justify-content: space-between;
+      width: 112px;
+      height: 72px;
+      padding: 6px 8px;
+      border: 3px solid var(--ink);
+      border-radius: 8px;
+      background: var(--case-color, var(--paper));
+      box-shadow: 4px 4px 0 var(--ink);
+      text-align: left;
+      transition: transform .2s cubic-bezier(.2, .9, .2, 1);
+    }
+    .year-case::before {
+      position: absolute;
+      right: 16px;
+      bottom: 6px;
+      left: 16px;
+      height: 15px;
+      border-radius: 12px;
+      background: var(--ink);
+      content: "";
+    }
+    .year-case::after {
+      position: absolute;
+      bottom: 9px;
+      left: 27px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #f3efe0;
+      box-shadow: 43px 0 #f3efe0;
+      content: "";
+    }
+    .year-case strong {
+      position: relative;
+      z-index: 1;
+      font: 400 23px/1 "Permanent Marker", cursive;
+    }
+    .year-case small {
+      position: relative;
+      z-index: 1;
+      align-self: flex-start;
+      padding: 0 4px;
+      border: 1px solid var(--ink);
+      border-radius: 2px;
+      background: var(--paper);
+      font-size: 9px;
+    }
+    .year-case:hover:not([aria-current="true"]) { transform: translateY(-7px) rotate(-2deg); }
+    .year-case[aria-current="true"] {
+      width: 142px;
+      height: 88px;
+      transform: translateY(7px);
+      border-style: dashed;
+      box-shadow: none;
+      cursor: default;
+    }
+    .year-case[aria-current="true"] strong { font-size: 30px; }
+    .shelf-divider {
+      flex: none;
+      align-self: stretch;
+      width: 3px;
+      margin: 0 4px;
+      background: repeating-linear-gradient(var(--ink) 0 6px, transparent 6px 12px);
+      opacity: .45;
+    }
+    .shelf-tip { margin: 0; font-size: 11px; opacity: .78; }
+
+    dialog {
+      width: min(480px, calc(100% - 32px));
+      padding: 0;
+      border: 4px solid var(--ink);
+      background: var(--paper);
+      box-shadow: 10px 10px 0 var(--ink);
+      color: var(--ink);
+    }
+    dialog::backdrop { background: rgba(15, 8, 25, .72); }
+    .dialog-inner { padding: 22px; }
+    .dialog-inner h2 { margin: 0 0 8px; font: 400 27px "Permanent Marker", cursive; }
+    .dialog-inner p { font-size: 13px; line-height: 1.6; }
+    .dialog-inner label { display: block; margin-top: 15px; font-size: 12px; font-weight: 700; }
+    .dialog-inner input[type="text"] {
+      width: 100%;
+      margin-top: 5px;
+      padding: 10px;
+      border: 2px solid var(--ink);
+      border-radius: 3px;
+      background: white;
+    }
+    .private-note { margin-top: 10px; font-size: 12px; }
+    .dialog-error { display: none; margin-top: 12px; color: #8d1515; font-size: 12px; line-height: 1.5; }
+    .dialog-error.visible { display: block; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 20px; }
+    .dialog-actions button, .dialog-actions a {
+      display: inline-block;
+      padding: 9px 13px;
+      border: 3px solid var(--ink);
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .dialog-actions .cancel { background: white; }
+    .dialog-actions .confirm { color: var(--button-ink); background: var(--accent); }
+    .dialog-actions .confirm:disabled { cursor: wait; opacity: .65; }
+    .share-button, .manage-shares, .viewer-link {
+      display: block;
+      width: 100%;
+      min-height: 44px;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border: 3px solid var(--ink);
+      border-radius: 6px;
+      background: var(--paper);
+      text-align: center;
+      font-weight: 700;
+      text-underline-offset: 3px;
+    }
+    .share-button:hover:not(:disabled), .manage-shares:hover, .viewer-link:hover { background: #fff; }
+    .share-button:disabled { opacity: .6; cursor: not-allowed; }
+    .manage-shares { margin-top: 8px; border-style: dashed; font-size: 12px; }
+    .shared-note { font-size: 13px; line-height: 1.6; }
+    .share-output input { font: 14px/1.5 "Courier New", monospace; }
+    .dialog-actions { flex-wrap: wrap; }
+    .dialog-actions button:disabled { cursor: wait; opacity: .6; }
+    .shared-tapes { max-height: 50dvh; overflow-y: auto; }
+    .shared-tape-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px dashed var(--ink); }
+    .shared-tape-row a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+    .shared-tape-row small { display: block; font-size: 11px; }
+    .shared-tape-row button { min-height: 44px; padding: 8px; border: 2px solid var(--ink); background: white; }
+    .spotify-credit { margin: 0 auto; padding: 0 16px max(24px, env(safe-area-inset-bottom)); text-align: center; font-size: 12px; line-height: 1.7; }
+    .spotify-credit a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+
+    @media (max-width: 800px) {
+      .workbench { grid-template-columns: minmax(0, 1fr); gap: 25px; }
+      .track-paper { transform: none; }
+    }
+    @media (max-width: 500px) {
+      .site-head, .workbench, .year-shelf, .connection-note { width: min(100% - 24px, 1120px); }
+      .site-head { align-items: center; }
+      .brand { font-size: 18px; }
+      .head-links { gap: 9px; font-size: 11px; }
+      .head-links a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding-inline: 4px;
       }
+      .workbench { padding-top: 22px; }
+      .cassette { padding: 10px; }
+      .cassette-label { padding-inline: 10px; }
+      .cassette-label h1 { font-size: clamp(1.8rem, 10vw, 2.8rem); }
+      .cassette-label p { font-size: 13px; }
+      .window { margin-inline: 20px; }
+      .track-paper { padding: 14px 10px; }
+      .track-row { grid-template-columns: 44px 20px 34px minmax(0, 1fr) auto; gap: 5px; padding-left: 7px; }
+      .track-row.shared-track { grid-template-columns: 20px 34px minmax(0, 1fr) auto; }
+      .track-row img, .cover-placeholder { width: 32px; height: 32px; }
+      .track-date { display: none; }
+      .track-duration { font-size: 9px; }
+      .year-case { width: 98px; height: 66px; }
+      .year-case[aria-current="true"] { width: 124px; height: 80px; }
+      .selection-tools .selection-count { flex-basis: 100%; margin-left: 0; }
+      .selection-tools button, .sort-tools button { min-height: 44px; }
+      .sort-tools { flex-wrap: wrap; gap: 7px; }
+      .meter-copy { flex-wrap: wrap; }
+      .dialog-actions > * { min-height: 44px; }
+      .dialog-inner input[type="text"] { font-size: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .reel { animation: none; }
+      body, .cassette, .record-button, .year-case { transition: none; }
     }
   </style>
 </head>
-<body class="min-h-screen bg-spotify-black text-white antialiased">
-
-<div class="absolute inset-x-0 top-0 -z-10 h-80 bg-[radial-gradient(circle_at_top,rgba(29,185,84,0.18),transparent_45%),linear-gradient(180deg,#1a1a2e_0%,#121212_72%)]"></div>
-
-<header class="px-6 pb-8 pt-10 text-center sm:px-8">
-  <div class="mx-auto max-w-4xl rounded-[2rem] border border-white/10 bg-white/5 px-6 py-8 shadow-glow backdrop-blur">
-    <div class="absolute right-4 top-4 flex gap-2">
-      <a href="/faq" class="rounded-full border border-white/20 px-4 py-1.5 text-xs font-medium text-spotify-muted transition hover:border-white/40 hover:text-white">FAQ</a>
-      <a href="/logout" class="rounded-full border border-white/20 px-4 py-1.5 text-xs font-medium text-spotify-muted transition hover:border-white/40 hover:text-white">Logout</a>
-    </div>
-    <p class="text-xs font-semibold uppercase tracking-[0.35em] text-spotify-green/75">Spotify Explorer</p>
-    <h1 class="mt-4 text-4xl font-black tracking-tight text-spotify-green sm:text-5xl">🎵 Yearly Discoveries</h1>
-    <p class="mx-auto mt-3 max-w-2xl text-sm leading-6 text-spotify-muted sm:text-base">Songs you added to your playlists that were released in a specific year</p>
-  </div>
+<body>
+<!-- THESIS: Each year is a mixtape; the records you discovered are the tracklist, not a generic results dashboard.
+OWN-WORLD: Teal listening desk, bright color-coded cassette, lined handwritten label, ruled paper J-card, two-sided tape meter.
+STORY: Browse one year's actual-release discoveries, keep or skip tracks, then confirm recording a private playlist or sharing a read-only website tape.
+FIRST VIEWPORT: Current-year cassette and Record action lead at left; selected Side A/B tracklist at right; year tapes sit immediately below.
+FORM: Mixtape; selected from the user's approved options. -->
+<header class="site-head">
+  <p class="brand">Yearly Discoveries</p>
+  <nav class="head-links" aria-label="Account" data-owner>
+    <a href="/faq">FAQ</a>
+    <a href="/logout">Log out</a>
+  </nav>
 </header>
+<p class="connection-note" id="connectionNote" role="status" aria-live="polite" hidden></p>
 
-<div class="sticky top-0 z-10 border-y border-white/10 bg-black/35 backdrop-blur-xl">
-  <div id="yearBar" class="mx-auto flex max-w-6xl gap-3 px-4 py-5 sm:px-6"></div>
-</div>
+<main class="workbench" aria-label="Yearly discoveries mixtape">
+  <section class="deck-column" aria-label="Current year's cassette">
+    <div class="cassette" id="cassette">
+      <div class="cassette-label">
+        <div class="label-meta"><span id="sideLabel">SIDE A / B</span><span>C60 · TYPE II</span></div>
+        <h1 id="tapeTitle">Loading…</h1>
+        <p>Actually released this year ♥</p>
+      </div>
+      <div class="window" aria-hidden="true">
+        <div class="reel"></div><i class="tape-ribbon"></i><div class="reel reverse"></div>
+      </div>
+      <div class="counter-wrap"><span class="counter" id="counter">--:--</span></div>
+    </div>
+    <div class="tape-meter" aria-label="Selected songs' tape duration">
+      <div class="meter-track"><span class="meter-a" id="meterA"></span><span class="meter-b" id="meterB"></span></div>
+      <div class="meter-copy"><span id="tapeSummary">Loading songs…</span><span>60 min scale</span></div>
+    </div>
+    <div data-owner>
+      <button class="record-button" type="button" id="recordButton" disabled>Record to Spotify</button>
+      <button class="share-button" type="button" id="shareButton" disabled>Share my tape</button>
+      <button class="manage-shares" type="button" id="manageShares">Manage shared tapes</button>
+    </div>
+    <div id="viewerActions" hidden>
+      <p class="shared-note">A mixtape someone made for you. This page is read-only; open a song to listen on Spotify.</p>
+      <a class="viewer-link" href="/">Make your own mixtape</a>
+    </div>
+    <div class="feedback" id="feedback" role="status" aria-live="polite"></div>
+  </section>
 
-<main class="mx-auto max-w-5xl px-4 py-10 sm:px-6">
-  <div id="statusArea" class="rounded-[1.5rem] border border-dashed border-white/10 bg-white/[0.03] px-6 py-20 text-center text-base leading-7 text-spotify-muted">Select a year above to browse your discoveries.</div>
-  <div id="resultsHeader" class="mb-5 hidden items-center justify-between gap-4">
-    <div class="text-sm text-spotify-muted sm:text-base">
-      Found <strong id="resultCount" class="font-semibold text-white"></strong> songs released in <strong id="resultYear" class="font-semibold text-white"></strong>
+  <section class="track-paper" aria-label="Tracklist">
+    <h2 class="paper-title">Tracklist</h2>
+    <div class="selection-tools" id="selectionTools" hidden>
+      <button type="button" id="selectAll">Keep all</button>
+      <button type="button" id="selectNone">Clear selection</button>
+      <span class="selection-count" id="selectionCount"></span>
     </div>
-    <div class="flex items-center gap-2 text-xs text-spotify-muted">
-      <span class="hidden sm:inline">Sort by:</span>
-      <select id="sortSelect" class="rounded-full border border-white/10 bg-white/10 px-3 py-1 text-xs font-medium text-white transition hover:bg-white/15 focus:outline-none cursor-pointer">
-        <option value="release" selected>Release date</option>
-        <option value="artist">Artist</option>
-        <option value="title">Title</option>
-        <option value="album">Album</option>
-        <option value="duration">Duration</option>
-        <option value="playlist">Playlist</option>
-      </select>
-      <select id="sortDirectionSelect" class="rounded-full border border-white/10 bg-white/10 px-3 py-1 text-xs font-medium text-white transition hover:bg-white/15 focus:outline-none cursor-pointer" aria-label="Sort direction">
-        <option value="desc" selected>Descending</option>
-        <option value="asc">Ascending</option>
-      </select>
+    <div id="tracklist" aria-live="polite"><p class="loading-state">Loading your discoveries…</p></div>
+    <div class="sort-tools" id="sortTools" hidden>
+      <span>Order:</span>
+      <button type="button" data-sort="release" aria-pressed="true">release date</button>
+      <button type="button" data-sort="title" aria-pressed="false">A–Z</button>
+      <button type="button" data-sort="artist" aria-pressed="false">artist</button>
     </div>
-  </div>
-  <div id="trackList" class="flex flex-col gap-2"></div>
+  </section>
 </main>
 
+<section class="year-shelf" aria-labelledby="shelfTitle" data-owner>
+  <h2 class="shelf-heading" id="shelfTitle">Tape shelf</h2>
+  <div class="year-rack" id="yearRack" role="group" aria-label="Choose discovery year"></div>
+  <p class="shelf-tip">Flip through years with ← / →. Each year keeps its own selection and tape.</p>
+</section>
+<footer class="spotify-credit">Song metadata and artwork from <a href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">Spotify</a>.</footer>
+
+<dialog id="recordDialog" aria-labelledby="dialogTitle">
+  <div class="dialog-inner">
+    <h2 id="dialogTitle">Record this mixtape?</h2>
+    <p id="dialogSummary"></p>
+    <label for="playlistName">Playlist name</label>
+    <input id="playlistName" type="text" maxlength="100" />
+    <p class="private-note">A new <strong>private</strong> playlist will be created. Your existing playlists won't be changed.</p>
+    <p class="dialog-error" id="dialogError" role="alert"></p>
+    <div class="dialog-actions">
+      <button class="cancel" type="button" id="cancelRecord">Not yet</button>
+      <button class="confirm" type="button" id="confirmRecord">Create private playlist</button>
+      <a id="openPlaylist" href="#" target="_blank" rel="noopener" hidden>Open playlist</a>
+    </div>
+  </div>
+</dialog>
+<dialog id="shareDialog" aria-labelledby="shareTitle">
+  <div class="dialog-inner">
+    <h2 id="shareTitle">Share this mixtape?</h2>
+    <p id="shareSummary"></p>
+    <p>Anyone with the link can see these songs without signing in. Your account details, source playlist names, and other years stay private. No Spotify playlist is created.</p>
+    <p>The selected tracklist stays fixed and the link works until you revoke it in <strong>Manage shared tapes</strong>. Spotify song details are refreshed when the page is opened.</p>
+    <div class="share-output" id="shareOutput" hidden>
+      <label for="shareURL">Your tape’s website link</label>
+      <input id="shareURL" type="text" readonly />
+      <p id="localShareNote" hidden>This is a local preview: the link only works on this computer. Use the deployed website to share with other people.</p>
+    </div>
+    <p class="dialog-error" id="shareError" role="alert"></p>
+    <p id="shareStatus" role="status" aria-live="polite"></p>
+    <div class="dialog-actions">
+      <button class="cancel" type="button" id="cancelShare">Not yet</button>
+      <button class="confirm" type="button" id="confirmShare">Create share link</button>
+      <button class="confirm" type="button" id="copyShare" hidden>Copy link</button>
+      <button class="confirm" type="button" id="nativeShare" hidden>Share…</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="sharesDialog" aria-labelledby="sharesTitle">
+  <div class="dialog-inner">
+    <h2 id="sharesTitle">Your shared tapes</h2>
+    <p>Revoke a link to stop new visitors from viewing its tape. Already viewed content cannot be recalled. Logging out does not revoke links.</p>
+    <div class="shared-tapes" id="sharedTapes"></div>
+    <p class="dialog-error" id="sharesError" role="alert"></p>
+    <div class="dialog-actions"><button class="cancel" type="button" id="closeShares">Done</button></div>
+  </div>
+</dialog>
+
 <script>
-  const yearBar       = document.getElementById('yearBar');
-  const statusArea    = document.getElementById('statusArea');
-  const resultsHeader = document.getElementById('resultsHeader');
-  const resultCount   = document.getElementById('resultCount');
-  const resultYear    = document.getElementById('resultYear');
-  const trackList     = document.getElementById('trackList');
-  const sortSelect    = document.getElementById('sortSelect');
-  const sortDirectionSelect = document.getElementById('sortDirectionSelect');
-  const SORT_ASCENDING = 1;
-  const SORT_DESCENDING = -1;
-
-  let activeBtn  = null;
-  let currentSongs = [];
-
-  const yearBtnBaseClasses = [
-    'rounded-full',
-    'border',
-    'border-white/5',
-    'bg-white/10',
-    'px-5',
-    'py-2',
-    'text-sm',
-    'font-semibold',
-    'text-white',
-    'transition',
-    'duration-150',
-    'hover:bg-white/15',
-    'active:scale-[0.98]'
+  const $ = id => document.getElementById(id);
+  const palette = [
+    {tape:'#ffeb3b',accent:'#ff2d87',secondary:'#00b3a4',desk:'#00b3a4'},
+    {tape:'#ff8fb8',accent:'#5b2bff',secondary:'#ff7a00',desk:'#ffb02e'},
+    {tape:'#7ee0ff',accent:'#e8281e',secondary:'#1b1030',desk:'#6c5ce7'},
+    {tape:'#ff9a3c',accent:'#0a7d5a',secondary:'#ff2d87',desk:'#e84a5f'},
+    {tape:'#b8f03d',accent:'#ff2d87',secondary:'#5b2bff',desk:'#2d7dd2'},
+    {tape:'#c9a6ff',accent:'#ff6b00',secondary:'#00b3a4',desk:'#f2c14e'},
+    {tape:'#ff5a4d',accent:'#1b1030',secondary:'#ffd60a',desk:'#3bb273'}
   ];
-  const yearBtnActiveClasses = [
-    'border-spotify-green/50',
-    'bg-spotify-green',
-    'text-black',
-    'shadow-lg',
-    'shadow-spotify-green/20'
-  ];
-  const statusAreaBaseClass = 'rounded-[1.5rem] border bg-white/[0.03] px-6 py-20 text-center text-base leading-7';
+  const state = {
+    startYear: 2015,
+    endYear: new Date().getFullYear(),
+    year: null,
+    songs: [],
+    selected: new Set(),
+    sort: 'release',
+    request: 0,
+    selectionsByYear: new Map(),
+    sharedID: location.pathname.match(/^\/t\/([a-f0-9]{32})$/)?.[1] || null,
+    recording: false,
+    sharing: false
+  };
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sorters = {
+    release: (a, b) => a.releaseDate.localeCompare(b.releaseDate) || a.name.localeCompare(b.name),
+    title: (a, b) => a.name.localeCompare(b.name) || (a.artists[0] || '').localeCompare(b.artists[0] || ''),
+    artist: (a, b) => (a.artists[0] || '').localeCompare(b.artists[0] || '') || a.name.localeCompare(b.name)
+  };
 
-  function setStatus(message, loading = false) {
-    statusArea.className = loading
-      ? `flex items-center justify-center gap-3 ${statusAreaBaseClass} border-white/10 text-spotify-muted`
-      : `${statusAreaBaseClass} border-dashed border-white/10 text-spotify-muted`;
-
-    statusArea.innerHTML = loading
-      ? `<div class="h-6 w-6 animate-spin rounded-full border-[3px] border-spotify-green border-t-transparent"></div><span>${esc(message)}</span>`
-      : esc(message);
-    statusArea.style.display = loading ? 'flex' : 'block';
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+      '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+    })[char]);
   }
 
-  function setErrorStatus(error) {
-    const statusCode = Number(error?.status) || 0;
-    const message = error?.message || `Request failed with HTTP ${statusCode || 'error'}.`;
-    const suggestion = error?.suggestion || 'Please try again.';
-    const showLoginLink = statusCode === 401 || error?.code === 'unauthorized' || error?.code === 'spotify_session_expired';
-
-    statusArea.className = `${statusAreaBaseClass} border-red-500/30 text-red-100`;
-    statusArea.innerHTML = `
-      <div class="mx-auto max-w-2xl space-y-3">
-        <div class="text-lg font-semibold text-white">Could not load discoveries</div>
-        <div>${esc(message)}</div>
-        <div class="text-sm text-red-100/80">${esc(suggestion)}</div>
-        ${statusCode ? `<div class="text-xs font-medium uppercase tracking-[0.2em] text-red-200/70">HTTP ${statusCode}</div>` : ''}
-        ${showLoginLink ? '<div><a class="inline-flex items-center rounded-full border border-white/20 px-4 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/10" href="/login">Log in again</a></div>' : ''}
-      </div>`;
-    statusArea.style.display = 'block';
-  }
-
-  async function buildError(res) {
-    const contentType = res.headers.get('content-type') || '';
-    const text = await res.text();
-    if (contentType.includes('application/json')) {
-      try {
-        const payload = JSON.parse(text);
-        if (payload && typeof payload === 'object') {
-          return {
-            status: payload.status || res.status,
-            code: payload.code,
-            message: payload.message,
-            suggestion: payload.suggestion
-          };
-        }
-      } catch (_) {}
-    }
-
-    return {
-      status: res.status,
-      message: text.trim() || `Request failed with HTTP ${res.status}.`
-    };
-  }
-
-  // Fetch year range from server so the UI stays in sync with backend config.
-  fetch('/api/config')
-    .then(r => r.json())
-    .then(cfg => buildYearButtons(cfg.startYear, cfg.endYear))
-    .catch(() => buildYearButtons(2015, new Date().getFullYear()));
-
-  function buildYearButtons(startYear, endYear) {
-    for (let y = endYear; y >= startYear; y--) {
-      const btn = document.createElement('button');
-      btn.className    = yearBtnBaseClasses.join(' ');
-      btn.textContent  = y;
-      btn.dataset.year = y;
-      btn.addEventListener('click', () => loadYear(y, btn));
-      yearBar.appendChild(btn);
-    }
-  }
-
-  async function loadYear(year, btn) {
-    if (activeBtn) {
-      activeBtn.classList.remove(...yearBtnActiveClasses);
-    }
-    activeBtn = btn;
-    btn.classList.add(...yearBtnActiveClasses);
-
-    setStatus(`Loading songs for ${year}…`, true);
-    resultsHeader.classList.add('hidden');
-    resultsHeader.classList.remove('flex');
-    trackList.innerHTML   = '';
-
+  function safeAssetURL(value) {
     try {
-      const res   = await fetch('/api/songs?year=' + year);
-      if (!res.ok) throw await buildError(res);
-      const songs = await res.json();
-
-      statusArea.style.display = 'none';
-
-      if (!songs || songs.length === 0) {
-        setStatus(`No discoveries found for ${year}. Make sure you have playlists with "${year}" in their name.`);
-        return;
-      }
-
-      currentSongs = songs;
-      resultCount.textContent = songs.length;
-      resultYear.textContent  = year;
-      resultsHeader.classList.remove('hidden');
-      resultsHeader.classList.add('flex');
-      renderTracks(sortedSongs());
-    } catch (err) {
-      setErrorStatus(err || {});
+      const url = new URL(value);
+      return url.protocol === 'https:' ? url.href : '';
+    } catch {
+      return '';
     }
   }
 
-  sortSelect.addEventListener('change', () => {
-    if (currentSongs.length > 0) renderTracks(sortedSongs());
-  });
+  function safeSpotifyURL(value) {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && url.hostname === 'open.spotify.com' ? url.href : '';
+    } catch {
+      return '';
+    }
+  }
 
-  sortDirectionSelect.addEventListener('change', () => {
-    if (currentSongs.length > 0) renderTracks(sortedSongs());
-  });
+  async function responseError(response) {
+    const type = response.headers.get('content-type') || '';
+    const text = await response.text();
+    if (type.includes('application/json')) {
+      try {
+        const body = JSON.parse(text);
+        return {
+          status: body.status || response.status,
+          code: body.code,
+          message: body.message,
+          suggestion: body.suggestion,
+          playlistUrl: body.playlistUrl
+        };
+      } catch {}
+    }
+    return {status: response.status, message: text || `Request failed (${response.status}).`};
+  }
 
-  function sortedSongs() {
-    const key = sortSelect.value;
-    const direction = sortDirectionSelect.value === 'asc' ? SORT_ASCENDING : SORT_DESCENDING;
-    return [...currentSongs].sort((a, b) => {
-      let av, bv;
-      switch (key) {
-        case 'artist':   av = (a.artists[0] || '').toLowerCase(); bv = (b.artists[0] || '').toLowerCase(); break;
-        case 'title':    av = a.name.toLowerCase();               bv = b.name.toLowerCase();               break;
-        case 'album':    av = a.album.toLowerCase();              bv = b.album.toLowerCase();              break;
-        case 'duration': av = a.durationMs;                       bv = b.durationMs;                       break;
-        case 'release':  av = a.releaseDate;                      bv = b.releaseDate;                      break;
-        case 'playlist': av = a.playlist.toLowerCase();           bv = b.playlist.toLowerCase();           break;
-        default:         return 0;
-      }
-      if (av < bv) return -1 * direction;
-      if (av > bv) return  1 * direction;
-      return 0;
+  function contrastingInk(color) {
+    const rgb = color.slice(1).match(/.{2}/g).map(value => {
+      const channel = parseInt(value, 16) / 255;
+      return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+    });
+    const luminance = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+    return luminance > .179 ? '#000000' : '#ffffff';
+  }
+
+  function themeFor(year) {
+    const colors = palette[Math.max(0, state.endYear - year) % palette.length];
+    const root = document.documentElement.style;
+    root.setProperty('--tape', colors.tape);
+    root.setProperty('--accent', colors.accent);
+    root.setProperty('--accent-secondary', colors.secondary);
+    root.setProperty('--desk', colors.desk);
+    root.setProperty('--desk-ink', contrastingInk(colors.desk));
+    root.setProperty('--button-ink', contrastingInk(colors.accent));
+  }
+
+  function renderYearRack() {
+    const years = [];
+    for (let year = state.endYear; year >= state.startYear; year--) years.push(year);
+    $('yearRack').innerHTML = years.map((year, index) => {
+      const current = year === state.year;
+      const color = palette[Math.max(0, state.endYear - year) % palette.length].tape;
+      const button = `<button type="button" class="year-case" style="--case-color:${color}" data-year="${year}" aria-label="${year} discoveries" ${current ? 'aria-current="true"' : ''}><strong>${year}</strong><small>${current ? 'on the deck' : 'load tape'}</small></button>`;
+      return index === 0 ? `${button}<span class="shelf-divider" aria-hidden="true"></span>` : button;
+    }).join('');
+    $('yearRack').querySelectorAll('button[data-year]').forEach(button => {
+      button.addEventListener('click', () => {
+        const year = Number(button.dataset.year);
+        loadYear(year);
+        $('yearRack').querySelector(`[data-year="${year}"]`)?.focus({preventScroll:true});
+      });
     });
   }
 
-  function fmtDuration(ms) {
-    const s   = Math.floor(ms / 1000);
-    const m   = Math.floor(s / 60);
-    const sec = s % 60;
-    return m + ':' + String(sec).padStart(2, '0');
+  function durationSeconds(song) {
+    return Math.max(0, Math.floor(Number(song.durationMs) / 1000));
   }
 
-  function esc(str) {
-    const d = document.createElement('div');
-    d.appendChild(document.createTextNode(str || ''));
-    return d.innerHTML;
+  function clock(totalSeconds) {
+    const seconds = Math.max(0, Math.floor(totalSeconds));
+    return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   }
 
-  function safeSpotifyUrl(url) {
-    // Only allow https:// URLs to prevent javascript: or data: injection.
-    if (typeof url === 'string' && url.startsWith('https://')) {
-      return url;
+  function shortDate(value) {
+    if (!value) return '';
+    const parts = value.split('-');
+    if (parts.length === 1) return parts[0];
+    const date = new Date(`${value.length === 4 ? value : parts.length === 2 ? `${value}-01` : value}T00:00:00`);
+    if (Number.isNaN(date.valueOf())) return value;
+    return new Intl.DateTimeFormat(undefined, {month:'short', ...(parts.length > 2 ? {day:'numeric'} : {})}).format(date);
+  }
+
+  function sortedSongs() {
+    return state.sharedID ? [...state.songs] : [...state.songs].sort(sorters[state.sort]);
+  }
+
+  function renderTrackRow(song, index) {
+    const checked = state.selected.has(song.id);
+    const imageURL = safeAssetURL(song.albumArtUrl);
+    const image = imageURL
+      ? `<img src="${esc(imageURL)}" alt="" loading="lazy">`
+      : '<span class="cover-placeholder" aria-hidden="true">♪</span>';
+    const artist = (song.artists || []).join(', ');
+    const duration = clock(durationSeconds(song));
+    const spotifyURL = safeSpotifyURL(song.spotifyUrl);
+    const details = `<span class="track-name">${esc(song.name)}</span><span class="track-artist">${esc([artist, song.album].filter(Boolean).join(' · '))}</span>`;
+    const info = spotifyURL
+      ? `<a class="track-info" href="${esc(spotifyURL)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(song.name)} on Spotify">${details}</a>`
+      : `<span class="track-info">${details}</span>`;
+    const toggle = state.sharedID ? '' : `<label class="track-toggle"><input type="checkbox" data-track-id="${esc(song.id)}" ${checked ? 'checked' : ''} ${song.id ? '' : 'disabled'} aria-label="Include ${esc(song.name)} by ${esc(artist)}"></label>`;
+    return `<div class="track-row ${checked ? '' : 'excluded'} ${state.sharedID ? 'shared-track' : ''}">
+      ${toggle}
+      <span class="number">${String(index + 1).padStart(2, '0')}</span>${image}
+      ${info}
+      <span class="track-date">${esc(shortDate(song.releaseDate))}</span><span class="track-duration">${duration}</span>
+    </div>`;
+  }
+
+  function splitSides(tracks) {
+    const sideA = [];
+    const sideB = [];
+    let secondsA = 0;
+    for (const song of tracks) {
+      const length = durationSeconds(song);
+      if (sideB.length === 0 && (secondsA + length <= 1800 || sideA.length === 0)) {
+        sideA.push(song);
+        secondsA += length;
+      } else {
+        sideB.push(song);
+      }
     }
-    return '';
+    return {sideA, sideB};
   }
 
-  function renderTracks(songs) {
-    trackList.innerHTML = songs.map((song, i) => {
-      const spotifyUrl = safeSpotifyUrl(song.spotifyUrl);
-      return `
-      <div class="grid grid-cols-[1.5rem_44px_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border border-white/5 bg-spotify-panel/90 px-3 py-3 text-left transition duration-150 hover:border-white/10 hover:bg-spotify-panelHover sm:grid-cols-[2rem_52px_minmax(0,1fr)_auto] sm:gap-4 sm:px-4">
-        <div class="text-right text-xs tabular-nums text-white/30 sm:text-sm">${i + 1}</div>
-        ${song.albumArtUrl
-          ? `<img class="h-11 w-11 rounded-xl bg-white/10 object-cover sm:h-14 sm:w-14" src="${esc(song.albumArtUrl)}" alt="" loading="lazy">`
-          : `<div class="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-lg text-white/30 sm:h-14 sm:w-14">♪</div>`}
-        <div class="min-w-0">
-          <div class="truncate text-sm font-semibold text-white sm:text-[0.95rem]">${esc(song.name)}</div>
-          <div class="mt-0.5 truncate text-xs text-spotify-muted sm:text-[0.8rem]">${esc(song.artists.join(', '))} · ${esc(song.album)}</div>
-        </div>
-        <div class="flex min-w-0 flex-col items-end gap-1 text-right">
-          <span class="whitespace-nowrap text-xs tabular-nums text-spotify-muted sm:text-[0.82rem]">${fmtDuration(song.durationMs)}</span>
-          <span class="hidden max-w-40 truncate text-[0.72rem] text-white/35 sm:inline">📋 ${esc(song.playlist)}</span>
-          ${spotifyUrl
-            ? `<a class="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-spotify-green/20 bg-spotify-green/10 px-3 py-1 text-[0.78rem] font-medium text-spotify-green transition hover:bg-spotify-green/15" href="${esc(spotifyUrl)}" target="_blank" rel="noopener"><span class="text-[0.7rem]">▶</span> Open</a>`
-            : ''}
-        </div>
-      </div>
-    `}).join('');
+  function renderTracklist() {
+    const songs = sortedSongs();
+    const selected = songs.filter(song => state.selected.has(song.id));
+    $('selectionTools').hidden = !!state.sharedID || songs.length === 0;
+    $('sortTools').hidden = !!state.sharedID || songs.length === 0;
+    $('selectionCount').textContent = `${selected.length} of ${songs.length} kept`;
+    updateActionButtons();
+
+    if (!songs.length) {
+      $('tracklist').innerHTML = `<p class="empty-state"><strong>Blank tape</strong>No ${state.year} discoveries found. Check for playlists with “${state.year}” in their name, then try again.</p>`;
+      $('counter').textContent = '00:00';
+      $('tapeSummary').textContent = '0 songs · 00:00 used';
+      $('meterA').style.width = '0';
+      $('meterB').style.width = '0';
+      return;
+    }
+
+    const {sideA, sideB} = splitSides(selected);
+    const excluded = songs.filter(song => !state.selected.has(song.id));
+    const secondsA = sideA.reduce((sum, song) => sum + durationSeconds(song), 0);
+    const secondsB = sideB.reduce((sum, song) => sum + durationSeconds(song), 0);
+    const total = secondsA + secondsB;
+    let rowIndex = 0;
+    const sideMarkup = (label, tracks, seconds) => tracks.length
+      ? `<div class="side-heading"><span>${label}</span><span>${clock(seconds)}</span></div>${tracks.map(song => renderTrackRow(song, rowIndex++)).join('')}`
+      : '';
+    const empty = selected.length ? '' : '<p class="empty-state"><strong>Nothing on this tape</strong>Keep a song below to record or share your tape.</p>';
+    const recorded = `${sideMarkup('Side A', sideA, secondsA)}${sideMarkup('Side B', sideB, secondsB)}`;
+    const leftOff = excluded.length ? `<div class="side-heading"><span>Left off</span><span>Not shared or recorded</span></div>${excluded.map(song => renderTrackRow(song, rowIndex++)).join('')}` : '';
+    $('tracklist').innerHTML = `${empty}${recorded}${leftOff}`;
+    $('counter').textContent = clock(total);
+    $('tapeSummary').textContent = `${selected.length} songs kept · ${clock(total)} total`;
+    $('meterA').style.width = `${Math.min(100, secondsA / 3600 * 100)}%`;
+    $('meterB').style.width = `${Math.min(100, secondsB / 3600 * 100)}%`;
+
+    $('tracklist').querySelectorAll('input[data-track-id]').forEach(input => {
+      input.addEventListener('change', () => {
+        const id = input.dataset.trackId;
+        if (input.checked) state.selected.add(id);
+        else state.selected.delete(id);
+        state.selectionsByYear.set(state.year, new Set(state.selected));
+        renderTracklist();
+        $('tracklist').querySelector(`input[data-track-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+      });
+    });
   }
+
+  function setFeedback(message, isError = false, link = '') {
+    const node = $('feedback');
+    node.className = `feedback visible${isError ? ' error' : ''}`;
+    node.innerHTML = `${esc(message)}${link ? ` <a href="${esc(link)}" target="_blank" rel="noopener">Open playlist</a>` : ''}`;
+  }
+
+  async function loadYear(year) {
+    if (year < state.startYear || year > state.endYear || year === state.year && state.songs.length) return;
+    const request = ++state.request;
+    const hadLoadedTape = state.year !== null && state.songs.length > 0;
+    state.year = year;
+    state.songs = [];
+    state.selected = new Set();
+    themeFor(year);
+    renderYearRack();
+    $('tapeTitle').textContent = `${year} Discoveries`;
+    $('counter').textContent = '--:--';
+    $('tapeSummary').textContent = 'Rewinding…';
+    updateActionButtons();
+    $('feedback').className = 'feedback';
+    $('tracklist').innerHTML = '<div class="loading-state">Loading your discoveries…</div>' + '<div class="skeleton"></div>'.repeat(5);
+    $('selectionTools').hidden = true;
+    $('sortTools').hidden = true;
+    document.body.classList.add('loading');
+    if (!reducedMotion && hadLoadedTape) {
+      const outgoing = $('cassette').animate(
+        [{transform:'rotate(-1.5deg) translateX(0)',opacity:1},{transform:'rotate(-7deg) translateX(-36px)',opacity:0}],
+        {duration:150,easing:'ease-in',fill:'forwards'}
+      );
+      await outgoing.finished;
+      outgoing.cancel();
+    }
+
+    try {
+      const response = await fetch(`/api/songs?year=${encodeURIComponent(year)}`);
+      if (request !== state.request) return;
+      if (!response.ok) throw await responseError(response);
+      const songs = await response.json();
+      if (request !== state.request) return;
+      if (!Array.isArray(songs)) throw {message:'Spotify returned an unexpected song list.'};
+
+      state.songs = songs.filter(song => song && typeof song.id === 'string');
+      const saved = state.selectionsByYear.get(year);
+      state.selected = saved
+        ? new Set([...saved].filter(id => state.songs.some(song => song.id === id)))
+        : new Set(state.songs.filter(song => song.id).map(song => song.id));
+      $('tracklist').innerHTML = '';
+      renderTracklist();
+      state.selectionsByYear.set(year, new Set(state.selected));
+    } catch (error) {
+      if (request !== state.request) return;
+      const status = Number(error?.status) || 0;
+      const login = status === 401 || error?.code === 'unauthorized' || error?.code === 'spotify_session_expired';
+      const offline = !navigator.onLine || error instanceof TypeError;
+      const message = offline
+        ? `${year} discoveries are not saved offline. Reconnect to load this tape.`
+        : error?.message || 'The request failed.';
+      const suggestion = offline
+        ? 'The app shell is available offline; Spotify data and playlist creation need a connection.'
+        : error?.suggestion || 'Try again in a moment.';
+      $('tracklist').innerHTML = `<div class="error-state"><strong>Couldn’t load ${year} discoveries.</strong><br>${esc(message)}<br>${esc(suggestion)}${login ? ' <a href="/login">Log in again</a>' : ''}<br><button type="button" id="retryYear">Try again</button></div>`;
+      $('tracklist').querySelector('#retryYear')?.addEventListener('click', () => { state.year = null; loadYear(year); });
+      $('tapeSummary').textContent = 'Could not load this tape';
+      $('counter').textContent = '--:--';
+      $('meterA').style.width = '0';
+      $('meterB').style.width = '0';
+    } finally {
+      if (request === state.request) {
+        document.body.classList.remove('loading');
+        if (!reducedMotion) {
+          const incoming = $('cassette').animate(
+            [{transform:'rotate(2deg) translateY(10px)',opacity:0},{transform:'rotate(-1.5deg) translateY(0)',opacity:1}],
+            {duration:300,easing:'cubic-bezier(.16,1,.3,1)',fill:'both'}
+          );
+          incoming.addEventListener('finish', () => incoming.cancel(), {once:true});
+        }
+      }
+    }
+  }
+
+  function openRecordDialog() {
+    if (!navigator.onLine) {
+      setFeedback('Playlist creation needs a connection. Spotify data is not saved offline.', true);
+      return;
+    }
+    const selected = sortedSongs().filter(song => state.selected.has(song.id) && song.id);
+    if (!selected.length) return;
+    $('dialogTitle').textContent = `Record ${state.year} discoveries?`;
+    $('dialogSummary').textContent = `${selected.length} selected song${selected.length === 1 ? '' : 's'} will be added to a new private Spotify playlist.`;
+    $('playlistName').value = `${state.year} Discoveries`;
+    $('dialogError').className = 'dialog-error';
+    $('dialogError').textContent = '';
+    $('confirmRecord').hidden = false;
+    $('confirmRecord').disabled = false;
+    $('confirmRecord').textContent = 'Create private playlist';
+    $('openPlaylist').hidden = true;
+    $('recordDialog').showModal();
+  }
+
+  async function createPlaylist() {
+    if (state.recording) return;
+    if (!navigator.onLine) {
+      $('dialogError').textContent = 'Playlist creation needs a connection. Your selected songs have not been sent.';
+      $('dialogError').className = 'dialog-error visible';
+      return;
+    }
+    const name = $('playlistName').value.trim();
+    const selected = sortedSongs().filter(song => state.selected.has(song.id) && song.id);
+    if (!name || name.length > 100 || !selected.length) {
+      $('dialogError').textContent = 'Enter a playlist name (up to 100 characters) and keep at least one song.';
+      $('dialogError').className = 'dialog-error visible';
+      return;
+    }
+
+    const button = $('confirmRecord');
+    state.recording = true;
+    $('cancelRecord').disabled = true;
+    button.disabled = true;
+    button.textContent = 'Recording…';
+    $('dialogError').className = 'dialog-error';
+    $('dialogError').textContent = '';
+    try {
+      const response = await fetch('/api/playlists', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({year:state.year,name,trackIds:selected.map(song => song.id)})
+      });
+      if (!response.ok) {
+        const error = await responseError(response);
+        throw error;
+      }
+      const result = await response.json();
+      const playlistURL = safeSpotifyURL(result.spotifyUrl);
+      $('dialogTitle').textContent = 'Mixtape recorded';
+      $('dialogSummary').textContent = `“${result.name}” is now in your Spotify playlists.`;
+      button.hidden = true;
+      $('cancelRecord').textContent = 'Done';
+      if (playlistURL) {
+        $('openPlaylist').href = playlistURL;
+        $('openPlaylist').hidden = false;
+      }
+    } catch (error) {
+      const login = Number(error?.status) === 401 || error?.code === 'unauthorized' || error?.code === 'spotify_session_expired';
+      $('dialogError').textContent = `${error?.message || 'Spotify could not create the playlist.'} ${error?.suggestion || 'Try again in a moment.'}${login ? ' Log in again to refresh your Spotify session.' : ''}`;
+      $('dialogError').className = 'dialog-error visible';
+      const recoveryURL = safeSpotifyURL(error?.playlistUrl);
+      if (recoveryURL) {
+        $('openPlaylist').href = recoveryURL;
+        $('openPlaylist').hidden = false;
+      }
+      if (error?.code === 'playlist_tracks_failed' || !error?.status || error.status >= 500) {
+        button.hidden = true;
+        $('cancelRecord').textContent = 'Done';
+        $('dialogError').textContent += ' Check Spotify before creating another playlist; this request may already have created one.';
+      } else {
+        button.disabled = false;
+        button.textContent = 'Try again';
+      }
+    } finally {
+      state.recording = false;
+      $('cancelRecord').disabled = false;
+      updateActionButtons();
+    }
+  }
+
+  function showDialogError(id, error, fallback) {
+    const node = $(id);
+    node.textContent = `${error?.message || fallback} ${error?.suggestion || ''}`;
+    node.className = 'dialog-error visible';
+  }
+
+  function shareURL(path) {
+    if (!/^\/t\/[a-f0-9]{32}$/.test(path)) throw new Error('The server returned an invalid share link.');
+    return new URL(path, location.origin).href;
+  }
+
+  function openShareDialog() {
+    if (state.sharedID || state.sharing || !state.selected.size) return;
+    $('shareTitle').textContent = `Share ${state.year} discoveries?`;
+    $('shareSummary').textContent = `Share a read-only website tape with all ${state.selected.size} songs currently kept.`;
+    $('shareOutput').hidden = true;
+    $('shareError').className = 'dialog-error';
+    $('shareError').textContent = '';
+    $('shareStatus').textContent = '';
+    $('confirmShare').hidden = false;
+    $('confirmShare').disabled = false;
+    $('confirmShare').textContent = 'Create share link';
+    $('copyShare').hidden = true;
+    $('nativeShare').hidden = true;
+    $('cancelShare').textContent = 'Not yet';
+    $('shareDialog').showModal();
+  }
+
+  async function publishTape() {
+    if (state.sharing || state.sharedID) return;
+    if (!navigator.onLine) {
+      showDialogError('shareError', null, 'Connect to the internet to create a share link. Nothing has been published.');
+      return;
+    }
+    const selected = sortedSongs().filter(song => state.selected.has(song.id) && song.id);
+    if (!selected.length) {
+      showDialogError('shareError', null, 'Keep at least one song before sharing.');
+      return;
+    }
+    state.sharing = true;
+    $('confirmShare').disabled = true;
+    $('confirmShare').textContent = 'Creating link…';
+    $('cancelShare').disabled = true;
+    $('shareError').className = 'dialog-error';
+    try {
+      const response = await fetch('/api/shares', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({year:state.year,trackIds:selected.map(song => song.id),consent:true})
+      });
+      if (!response.ok) throw await responseError(response);
+      const share = await response.json();
+      $('shareURL').value = shareURL(share.path);
+      $('shareOutput').hidden = false;
+      $('localShareNote').hidden = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+      $('shareTitle').textContent = 'Your tape has a link';
+      $('shareStatus').textContent = 'The link is ready. Only the selected tracklist is shared.';
+      $('confirmShare').hidden = true;
+      $('copyShare').hidden = false;
+      $('nativeShare').hidden = typeof navigator.share !== 'function';
+      $('cancelShare').textContent = 'Done';
+    } catch (error) {
+      showDialogError('shareError', error, 'Could not confirm that the link was created.');
+      if (!error?.status || error.status >= 500) {
+        $('shareError').textContent += ' Check Manage shared tapes before retrying; a link may already exist.';
+        $('confirmShare').hidden = true;
+        $('cancelShare').textContent = 'Done';
+      }
+    } finally {
+      state.sharing = false;
+      $('confirmShare').disabled = false;
+      $('confirmShare').textContent = 'Create share link';
+      $('cancelShare').disabled = false;
+      updateActionButtons();
+    }
+  }
+
+  async function copyShareLink() {
+    try {
+      await navigator.clipboard.writeText($('shareURL').value);
+      $('shareStatus').textContent = 'Link copied.';
+    } catch {
+      $('shareURL').focus();
+      $('shareURL').select();
+      $('shareStatus').textContent = 'Copy the selected link from the field above.';
+    }
+  }
+
+  async function shareNatively() {
+    try {
+      await navigator.share({title:`${state.year} Discoveries`,url:$('shareURL').value});
+    } catch (error) {
+      if (error.name !== 'AbortError') showDialogError('shareError', error, 'Sharing is unavailable. Use Copy link instead.');
+    }
+  }
+
+  async function loadShares() {
+    $('sharedTapes').innerHTML = '<p>Loading your shared tapes…</p>';
+    $('sharesError').className = 'dialog-error';
+    try {
+      const response = await fetch('/api/shares');
+      if (!response.ok) throw await responseError(response);
+      const shares = await response.json();
+      if (!Array.isArray(shares)) throw new Error('The server returned an invalid shared tape list.');
+      $('sharedTapes').innerHTML = shares.length ? shares.map(share => {
+        const url = shareURL(share.path);
+        const date = new Intl.DateTimeFormat(undefined, {dateStyle:'medium'}).format(new Date(share.createdAt));
+        return `<div class="shared-tape-row"><div><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(share.year)} Discoveries</a><small>${esc(share.trackCount)} songs · ${esc(date)}</small></div><button type="button" data-revoke="${esc(share.id)}" aria-label="Revoke ${esc(share.year)} tape shared on ${esc(date)}">Revoke link</button></div>`;
+      }).join('') : '<p>No shared tapes yet. Choose songs and use Share my tape to create one.</p>';
+      $('sharedTapes').querySelectorAll('button[data-revoke]').forEach(button => {
+        button.addEventListener('click', async () => {
+          if (!confirm('Revoke this share link? New visitors will no longer be able to view this tape.')) return;
+          button.disabled = true;
+          try {
+            const response = await fetch(`/api/shares/${encodeURIComponent(button.dataset.revoke)}`, {method:'DELETE'});
+            if (!response.ok) throw await responseError(response);
+            await loadShares();
+          } catch (error) {
+            showDialogError('sharesError', error, 'Could not revoke the link. Try again.');
+            button.disabled = false;
+          }
+        });
+      });
+    } catch (error) {
+      $('sharedTapes').innerHTML = '';
+      showDialogError('sharesError', error, 'Could not load shared tapes. Close this dialog and try again.');
+    }
+  }
+
+  async function loadSharedTape() {
+    $('tracklist').innerHTML = '<p class="loading-state">Loading this shared mixtape…</p>';
+    try {
+      const response = await fetch(`/api/shared-tapes/${state.sharedID}`);
+      if (!response.ok) throw await responseError(response);
+      const tape = await response.json();
+      if (!Number.isInteger(tape.year) || !Number.isInteger(tape.endYear) || !Array.isArray(tape.tracks)) {
+        throw new Error('The server returned an invalid shared tape.');
+      }
+      state.year = tape.year;
+      state.endYear = tape.endYear;
+      state.songs = tape.tracks;
+      state.selected = new Set(tape.tracks.map(song => song.id));
+      themeFor(tape.year);
+      $('tapeTitle').textContent = `${tape.year} Discoveries`;
+      document.title = `${tape.year} Discoveries — Shared mixtape`;
+      renderTracklist();
+      if (tape.unavailable) {
+        setFeedback(`${tape.unavailable} song${tape.unavailable === 1 ? ' is' : 's are'} currently unavailable on Spotify. Their places in the tape have been kept.`, true);
+      }
+    } catch (error) {
+      $('tapeTitle').textContent = 'Shared mixtape';
+      $('tapeSummary').textContent = 'Could not load this tape';
+      const message = !navigator.onLine ? 'Connect to load this shared tape. Shared songs are not saved offline.' : error?.message || 'Could not reach the shared tape.';
+      $('tracklist').innerHTML = `<div class="error-state">${esc(message)}<br>${esc(error?.suggestion || '')}<br><button type="button" id="retrySharedTape">Try again</button></div>`;
+      $('retrySharedTape').addEventListener('click', loadSharedTape);
+    }
+  }
+
+  $('selectAll').addEventListener('click', () => {
+    state.selected = new Set(state.songs.filter(song => song.id).map(song => song.id));
+    state.selectionsByYear.set(state.year, new Set(state.selected));
+    renderTracklist();
+  });
+  $('selectNone').addEventListener('click', () => {
+    state.selected.clear();
+    state.selectionsByYear.set(state.year, new Set());
+    renderTracklist();
+  });
+  $('sortTools').addEventListener('click', event => {
+    const button = event.target.closest('button[data-sort]');
+    if (!button) return;
+    state.sort = button.dataset.sort;
+    $('sortTools').querySelectorAll('button[data-sort]').forEach(item => item.setAttribute('aria-pressed', item === button));
+    renderTracklist();
+  });
+  $('recordButton').addEventListener('click', openRecordDialog);
+  $('confirmRecord').addEventListener('click', createPlaylist);
+  $('cancelRecord').addEventListener('click', () => $('recordDialog').close());
+  $('recordDialog').addEventListener('close', () => {
+    $('cancelRecord').textContent = 'Not yet';
+    $('confirmRecord').hidden = false;
+  });
+  $('recordDialog').addEventListener('cancel', event => { if (state.recording) event.preventDefault(); });
+  $('shareButton').addEventListener('click', openShareDialog);
+  $('confirmShare').addEventListener('click', publishTape);
+  $('copyShare').addEventListener('click', copyShareLink);
+  $('nativeShare').addEventListener('click', shareNatively);
+  $('cancelShare').addEventListener('click', () => $('shareDialog').close());
+  $('shareDialog').addEventListener('cancel', event => { if (state.sharing) event.preventDefault(); });
+  $('manageShares').addEventListener('click', () => { $('sharesDialog').showModal(); loadShares(); });
+  $('closeShares').addEventListener('click', () => $('sharesDialog').close());
+  $('yearRack').addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const direction = event.key === 'ArrowRight' ? -1 : 1;
+    const next = state.year + direction;
+    if (next >= state.startYear && next <= state.endYear) {
+      event.preventDefault();
+      loadYear(next);
+      $('yearRack').querySelector(`[data-year="${next}"]`)?.focus();
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (state.sharedID || event.target.closest('input, button, a, dialog')) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' || state.year === null) return;
+    const next = state.year + (event.key === 'ArrowRight' ? -1 : 1);
+    if (next >= state.startYear && next <= state.endYear) loadYear(next);
+  });
+
+  async function start() {
+    if (state.sharedID) {
+      document.querySelectorAll('[data-owner]').forEach(node => { node.hidden = true; });
+      $('viewerActions').hidden = false;
+      await loadSharedTape();
+      return;
+    }
+    try {
+      const response = await fetch('/api/config');
+      if (!response.ok) throw await responseError(response);
+      const config = await response.json();
+      if (!Number.isInteger(config.startYear) || !Number.isInteger(config.endYear) || config.startYear > config.endYear) {
+        throw new Error('Invalid year range.');
+      }
+      state.startYear = config.startYear;
+      state.endYear = config.endYear;
+    } catch (error) {
+      const offline = !navigator.onLine || error instanceof TypeError;
+      const message = offline
+        ? 'The app shell is available, but Spotify discoveries are not saved offline. Reconnect and sign in to load them.'
+        : `Could not load year settings: ${error?.message || 'Request failed.'}`;
+      $('tracklist').innerHTML = `<div class="error-state">${esc(message)}<br><button type="button" id="retryStartup">Try again</button></div>`;
+      $('tracklist').querySelector('#retryStartup')?.addEventListener('click', start);
+      return;
+    }
+    state.year = state.endYear;
+    renderYearRack();
+    state.year = null;
+    await loadYear(state.endYear);
+  }
+
+  function updateActionButtons() {
+    const unavailable = !!state.sharedID || !navigator.onLine || state.selected.size === 0;
+    $('recordButton').disabled = unavailable || state.recording;
+    $('shareButton').disabled = unavailable || state.sharing;
+  }
+
+  function updateConnectivity() {
+    const note = $('connectionNote');
+    note.hidden = navigator.onLine;
+    if (!navigator.onLine) {
+      note.textContent = state.sharedID
+        ? 'Offline — shared tapes need a connection. Songs already visible stay in this tab only; they are not saved offline.'
+        : 'Offline — only the app shell is available after reload. The year already loaded in this tab may remain visible; Spotify data is not saved on this device. Reconnect to browse, record, or share tapes.';
+    }
+    updateActionButtons();
+  }
+
+  window.addEventListener('online', updateConnectivity);
+  window.addEventListener('offline', updateConnectivity);
+  updateConnectivity();
+
+  if (!state.sharedID && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(error => {
+      console.error('offline app shell registration failed', error);
+      setFeedback('Could not prepare the offline app shell. Online use is still available.', true);
+    });
+  } else if (!state.sharedID) {
+    setFeedback('This browser does not support the offline app shell. Online use is still available.', true);
+  }
+
+  start();
 </script>
 </body>
 </html>

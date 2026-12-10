@@ -51,6 +51,49 @@ resource containerAppEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
   }
 }
 
+// ---------- Durable shared tape selections ----------
+
+resource tapeStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'tapes${uniqueString(resourceGroup().id, appName)}'
+  location: location
+  kind: 'StorageV2'
+  sku: {
+    name: 'Standard_LRS'
+  }
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+    allowBlobPublicAccess: false
+  }
+}
+
+resource tapeFileService 'Microsoft.Storage/storageAccounts/fileServices@2023-05-01' = {
+  parent: tapeStorage
+  name: 'default'
+}
+
+resource tapeShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = {
+  parent: tapeFileService
+  name: 'tapes'
+  properties: {
+    enabledProtocols: 'SMB'
+    shareQuota: 5
+  }
+}
+
+resource tapeMount 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
+  parent: containerAppEnv
+  name: 'shared-tapes'
+  properties: {
+    azureFile: {
+      accountName: tapeStorage.name
+      accountKey: tapeStorage.listKeys().keys[0].value
+      shareName: tapeShare.name
+      accessMode: 'ReadWrite'
+    }
+  }
+}
+
 // ---------- User-Assigned Managed Identity ----------
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
