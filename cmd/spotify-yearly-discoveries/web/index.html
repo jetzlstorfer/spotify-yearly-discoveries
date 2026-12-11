@@ -666,6 +666,7 @@ FORM: Mixtape; selected from the user's approved options. -->
     sort: 'release',
     request: 0,
     selectionsByYear: new Map(),
+    seenSongsByYear: new Map(),
     sharedID: location.pathname.match(/^\/t\/([a-f0-9]{32})$/)?.[1] || null,
     recording: false,
     sharing: false
@@ -1057,6 +1058,17 @@ FORM: Mixtape; selected from the user's approved options. -->
     throw new Error('This scan is taking longer than expected. Try loading this year again.');
   }
 
+  // Restores the kept songs for a year. Songs that were not part of a previously
+  // shown tape (for example after refreshing an older saved copy) default to kept.
+  function restoreSelection(year, songs) {
+    const saved = state.selectionsByYear.get(year);
+    const seen = state.seenSongsByYear.get(year);
+    const ids = songs.filter(song => song.id).map(song => song.id);
+    state.seenSongsByYear.set(year, new Set([...(seen || []), ...ids]));
+    if (!saved) return new Set(ids);
+    return new Set(ids.filter(id => saved.has(id) || (seen && !seen.has(id))));
+  }
+
   async function loadYear(year) {
     if (year < state.startYear || year > state.endYear || year === state.year && state.songs.length) return;
     const request = ++state.request;
@@ -1093,10 +1105,7 @@ FORM: Mixtape; selected from the user's approved options. -->
             cachedTape.userId === state.userId && cachedTape.year === year &&
             Array.isArray(cachedTape.tracks) && cachedTape.tracks.every(song => song && typeof song.id === 'string')) {
           state.songs = cachedTape.tracks.filter(song => song && typeof song.id === 'string');
-          const saved = state.selectionsByYear.get(year);
-          state.selected = saved
-            ? new Set([...saved].filter(id => state.songs.some(song => song.id === id)))
-            : new Set(state.songs.map(song => song.id));
+          state.selected = restoreSelection(year, state.songs);
           $('tracklist').innerHTML = '';
           renderTracklist();
           state.selectionsByYear.set(year, new Set(state.selected));
@@ -1119,10 +1128,7 @@ FORM: Mixtape; selected from the user's approved options. -->
       if (!Array.isArray(songs)) throw {message:'Spotify returned an unexpected song list.'};
 
       state.songs = songs.filter(song => song && typeof song.id === 'string');
-      const saved = state.selectionsByYear.get(year);
-      state.selected = saved
-        ? new Set([...saved].filter(id => state.songs.some(song => song.id === id)))
-        : new Set(state.songs.filter(song => song.id).map(song => song.id));
+      state.selected = restoreSelection(year, state.songs);
       $('tracklist').innerHTML = '';
       renderTracklist();
       state.selectionsByYear.set(year, new Set(state.selected));
@@ -1770,6 +1776,7 @@ FORM: Mixtape; selected from the user's approved options. -->
     state.songs = [];
     state.selected.clear();
     state.selectionsByYear.clear();
+    state.seenSongsByYear.clear();
     $('tracklist').innerHTML = `<div class="error-state">${esc(message)}<br><button type="button" id="reloadAccount">Reload account</button></div>`;
     $('reloadAccount').addEventListener('click', () => window.location.reload());
     $('sortTools').hidden = true;
