@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -175,7 +176,8 @@ func (s *functionStateStore) enqueueDiscovery(ctx context.Context, userID, sessi
 	}
 	message, err := json.Marshal(discoveryJobMessage{JobID: job.ID})
 	if err == nil {
-		_, err = s.queue.EnqueueMessage(ctx, string(message), nil)
+		// Functions queue triggers decode message text as base64 and poison anything else.
+		_, err = s.queue.EnqueueMessage(ctx, base64.StdEncoding.EncodeToString(message), nil)
 	}
 	if err != nil {
 		_, deleteErr := s.blobs.DeleteBlob(ctx, s.container, "jobs/"+job.ID+".bin", nil)
