@@ -24,7 +24,7 @@ param spotifySecret string
 param sessionEncryptionKey string
 
 @description('Only include loved/saved songs')
-param onlyLovedSongs bool = true
+param onlyLovedSongs bool = false
 
 var suffix = uniqueString(resourceGroup().id, appName)
 var storageName = take('tapes${suffix}', 24)

@@ -611,7 +611,7 @@ func validateDiscoveredSelection(ctx context.Context, w http.ResponseWriter, cli
 	discovered, ok := cache.get(userID + ":" + yr)
 	if !ok && functionState != nil {
 		var err error
-		discovered, err = functionState.loadDiscoveries(ctx, userID, year)
+		discovered, err = functionState.loadDiscoveries(ctx, userID, year, onlyLoved)
 		if err == nil {
 			cache.set(userID+":"+yr, discovered, time.Hour)
 			ok = true
@@ -824,7 +824,7 @@ func makeSongsHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
 			return
 		}
 		if functionState != nil {
-			if cached, err := functionState.loadDiscoveries(ctx, currentUser.ID, year); err == nil {
+			if cached, err := functionState.loadDiscoveries(ctx, currentUser.ID, year, onlyLoved); err == nil {
 				cache.set(cacheKey, cached, time.Hour)
 				w.Header().Set("Content-Type", "application/json")
 				if err := json.NewEncoder(w).Encode(cached); err != nil {

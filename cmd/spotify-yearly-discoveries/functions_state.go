@@ -207,10 +207,18 @@ func discoveryStorageKey(userID string, year int) string {
 	return fmt.Sprintf("discoveries/%s-%d.bin", tapeOwner(userID), year)
 }
 
-func (s *functionStateStore) loadDiscoveries(ctx context.Context, userID string, year int) ([]TrackInfo, error) {
+func discoveryFilter(onlyLoved bool) string {
+	if onlyLoved {
+		return "saved-only"
+	}
+	return "all-songs"
+}
+
+func (s *functionStateStore) loadDiscoveries(ctx context.Context, userID string, year int, onlyLoved bool) ([]TrackInfo, error) {
 	var value struct {
 		UserID    string      `json:"userId"`
 		Year      int         `json:"year"`
+		Filter    string      `json:"filter"`
 		Tracks    []TrackInfo `json:"tracks"`
 		ExpiresAt time.Time   `json:"expiresAt"`
 	}
@@ -225,6 +233,11 @@ func (s *functionStateStore) loadDiscoveries(ctx context.Context, userID string,
 	}
 	if value.UserID != userID || value.Year != year || value.Tracks == nil {
 		return nil, errors.New("cached discovery result is invalid")
+	}
+	// A tape scanned with another library filter, or before the filter was
+	// recorded, must be rescanned rather than served.
+	if value.Filter != discoveryFilter(onlyLoved) {
+		return nil, os.ErrNotExist
 	}
 	// An empty tape is never served from the cache, so a failed or partial scan
 	// cannot keep the user on a blank tape for the cache lifetime.
