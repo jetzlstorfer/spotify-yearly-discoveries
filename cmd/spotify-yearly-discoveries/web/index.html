@@ -187,12 +187,9 @@
       border-radius: 4px;
       background: var(--paper);
     }
-    .meter-a, .meter-b {
+    .meter-kept {
       height: 100%;
       background: repeating-linear-gradient(90deg, var(--accent) 0 8px, color-mix(in srgb, var(--accent) 55%, white) 8px 10px);
-    }
-    .meter-b {
-      background: repeating-linear-gradient(90deg, var(--accent-secondary) 0 8px, color-mix(in srgb, var(--accent-secondary) 55%, white) 8px 10px);
     }
     .meter-copy {
       display: flex;
@@ -262,17 +259,19 @@
     }
     .selection-tools button:hover, .sort-tools button:hover { background: #f5eafa; }
     .selection-tools .selection-count { margin-left: auto; }
-    .side-heading {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 11px 0 3px 10px;
-      padding-bottom: 3px;
-      border-bottom: 2px solid var(--ink);
+    .track-search {
+      display: grid;
+      gap: 5px;
+      margin: 12px 0 12px 10px;
       font-size: 11px;
-      font-weight: 700;
-      letter-spacing: .14em;
-      text-transform: uppercase;
+    }
+    .track-search input {
+      width: 100%;
+      min-height: 44px;
+      padding: 8px;
+      border: 2px solid var(--ink);
+      background: white;
+      font-size: 13px;
     }
     .track-row {
       display: grid;
@@ -305,7 +304,7 @@
     .track-date { color: #514762; font-size: 10px; white-space: nowrap; }
     .track-duration { color: #514762; font-size: 10px; white-space: nowrap; }
     .track-row.excluded .track-name { color: #514762; text-decoration: line-through; }
-    .sort-tools { display: flex; align-items: center; gap: 5px; margin: 13px 0 0 10px; font-size: 11px; }
+    .sort-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 0 0 12px 10px; font-size: 11px; }
     .sort-tools button[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
     .empty-state, .loading-state, .error-state {
       margin: 24px 10px;
@@ -532,9 +531,9 @@
 </head>
 <body>
 <!-- THESIS: Each year is a mixtape; the records you discovered are the tracklist, not a generic results dashboard.
-OWN-WORLD: Teal listening desk, bright color-coded cassette, lined handwritten label, ruled paper J-card, two-sided tape meter.
+OWN-WORLD: Teal listening desk, bright color-coded cassette, lined handwritten label, ruled paper J-card, selection meter.
 STORY: Browse one year's actual-release discoveries, keep or skip tracks, then confirm recording a private playlist or sharing a read-only website tape.
-FIRST VIEWPORT: Current-year cassette and Record action lead at left; selected Side A/B tracklist at right; year tapes sit immediately below.
+FIRST VIEWPORT: Current-year cassette and Record action lead at left; complete searchable tracklist at right; year tapes sit immediately below.
 FORM: Mixtape; selected from the user's approved options. -->
 <header class="site-head">
   <p class="brand">Yearly Discoveries</p>
@@ -549,7 +548,7 @@ FORM: Mixtape; selected from the user's approved options. -->
   <section class="deck-column" aria-label="Current year's cassette">
     <div class="cassette" id="cassette">
       <div class="cassette-label">
-        <div class="label-meta"><span id="sideLabel">SIDE A / B</span><span>C60 · TYPE II</span></div>
+        <div class="label-meta"><span>THE COMPLETE YEAR</span><span>NO TIME LIMIT</span></div>
         <h1 id="tapeTitle">Loading…</h1>
         <p>Actually released this year ♥</p>
       </div>
@@ -558,9 +557,9 @@ FORM: Mixtape; selected from the user's approved options. -->
       </div>
       <div class="counter-wrap"><span class="counter" id="counter">--:--</span></div>
     </div>
-    <div class="tape-meter" aria-label="Selected songs' tape duration">
-      <div class="meter-track"><span class="meter-a" id="meterA"></span><span class="meter-b" id="meterB"></span></div>
-      <div class="meter-copy"><span id="tapeSummary">Loading songs…</span><span>60 min scale</span></div>
+    <div class="tape-meter" aria-label="Proportion of discoveries kept">
+      <div class="meter-track" aria-hidden="true"><span class="meter-kept" id="meterKept"></span></div>
+      <div class="meter-copy"><span id="tapeSummary">Loading songs…</span><span>No time limit</span></div>
     </div>
     <div data-owner>
       <button class="record-button" type="button" id="recordButton" disabled>Record to Spotify</button>
@@ -581,13 +580,18 @@ FORM: Mixtape; selected from the user's approved options. -->
       <button type="button" id="selectNone">Clear selection</button>
       <span class="selection-count" id="selectionCount"></span>
     </div>
-    <div id="tracklist" aria-live="polite"><p class="loading-state">Loading your discoveries…</p></div>
+    <div class="track-search" id="searchTools" hidden>
+      <label for="trackSearch">Find a song, artist or album</label>
+      <input id="trackSearch" type="search" placeholder="Search this tape" />
+      <span id="searchCount" role="status"></span>
+    </div>
     <div class="sort-tools" id="sortTools" hidden>
       <span>Order:</span>
       <button type="button" data-sort="release" aria-pressed="true">release date</button>
       <button type="button" data-sort="title" aria-pressed="false">A–Z</button>
       <button type="button" data-sort="artist" aria-pressed="false">artist</button>
     </div>
+    <div id="tracklist" aria-live="polite"><p class="loading-state">Loading your discoveries…</p></div>
   </section>
 </main>
 
@@ -963,56 +967,38 @@ FORM: Mixtape; selected from the user's approved options. -->
     </div>`;
   }
 
-  function splitSides(tracks) {
-    const sideA = [];
-    const sideB = [];
-    let secondsA = 0;
-    for (const song of tracks) {
-      const length = durationSeconds(song);
-      if (sideB.length === 0 && (secondsA + length <= 1800 || sideA.length === 0)) {
-        sideA.push(song);
-        secondsA += length;
-      } else {
-        sideB.push(song);
-      }
-    }
-    return {sideA, sideB};
-  }
-
   function renderTracklist() {
     const songs = sortedSongs();
     const selected = songs.filter(song => state.selected.has(song.id));
     $('selectionTools').hidden = !!state.sharedID || songs.length === 0;
     $('sortTools').hidden = !!state.sharedID || songs.length === 0;
+    $('searchTools').hidden = songs.length === 0;
     $('selectionCount').textContent = `${selected.length} of ${songs.length} kept`;
     updateActionButtons();
 
     if (!songs.length) {
       $('tracklist').innerHTML = `<p class="empty-state"><strong>Blank tape</strong>No ${state.year} discoveries found. Check for playlists with “${state.year}” in their name, then try again.</p>`;
       $('counter').textContent = '00:00';
-      $('tapeSummary').textContent = '0 songs · 00:00 used';
-      $('meterA').style.width = '0';
-      $('meterB').style.width = '0';
+      $('tapeSummary').textContent = '0 songs · 00:00 total';
+      $('meterKept').style.width = '0%';
+      $('searchCount').textContent = '';
       return;
     }
 
-    const {sideA, sideB} = splitSides(selected);
-    const excluded = songs.filter(song => !state.selected.has(song.id));
-    const secondsA = sideA.reduce((sum, song) => sum + durationSeconds(song), 0);
-    const secondsB = sideB.reduce((sum, song) => sum + durationSeconds(song), 0);
-    const total = secondsA + secondsB;
-    let rowIndex = 0;
-    const sideMarkup = (label, tracks, seconds) => tracks.length
-      ? `<div class="side-heading"><span>${label}</span><span>${clock(seconds)}</span></div>${tracks.map(song => renderTrackRow(song, rowIndex++)).join('')}`
-      : '';
-    const empty = selected.length ? '' : '<p class="empty-state"><strong>Nothing on this tape</strong>Keep a song below to record or share your tape.</p>';
-    const recorded = `${sideMarkup('Side A', sideA, secondsA)}${sideMarkup('Side B', sideB, secondsB)}`;
-    const leftOff = excluded.length ? `<div class="side-heading"><span>Left off</span><span>Not shared or recorded</span></div>${excluded.map(song => renderTrackRow(song, rowIndex++)).join('')}` : '';
-    $('tracklist').innerHTML = `${empty}${recorded}${leftOff}`;
+    const total = selected.reduce((sum, song) => sum + durationSeconds(song), 0);
+    const query = $('trackSearch').value.trim().toLocaleLowerCase();
+    const rows = songs.map((song, index) => ({song, index})).filter(({song}) =>
+      !query || [song.name, ...(song.artists || []), song.album].some(value =>
+        String(value || '').toLocaleLowerCase().includes(query)));
+    $('searchCount').textContent = query ? `${rows.length} of ${songs.length} songs shown` : '';
+    const empty = selected.length || state.sharedID ? '' : '<p class="empty-state"><strong>Nothing kept yet</strong>Keep songs to record or share your tape. Skipped songs stay in place.</p>';
+    const tracks = rows.length
+      ? rows.map(({song, index}) => renderTrackRow(song, index)).join('')
+      : '<p class="empty-state"><strong>No matching songs</strong>Try another song, artist or album.</p>';
+    $('tracklist').innerHTML = `${empty}${tracks}`;
     $('counter').textContent = clock(total);
     $('tapeSummary').textContent = `${selected.length} songs kept · ${clock(total)} total`;
-    $('meterA').style.width = `${Math.min(100, secondsA / 3600 * 100)}%`;
-    $('meterB').style.width = `${Math.min(100, secondsB / 3600 * 100)}%`;
+    $('meterKept').style.width = `${selected.length / songs.length * 100}%`;
 
     $('tracklist').querySelectorAll('input[data-track-id]').forEach(input => {
       input.addEventListener('change', () => {
@@ -1076,16 +1062,19 @@ FORM: Mixtape; selected from the user's approved options. -->
     state.year = year;
     state.songs = [];
     state.selected = new Set();
+    $('trackSearch').value = '';
     themeFor(year);
     renderYearRack();
     $('tapeTitle').textContent = `${year} Discoveries`;
     $('counter').textContent = '--:--';
+    $('meterKept').style.width = '0%';
     $('tapeSummary').textContent = 'Rewinding…';
     updateActionButtons();
     $('feedback').className = 'feedback';
     $('tracklist').innerHTML = '<div class="loading-state">Loading your discoveries…</div>' + '<div class="skeleton"></div>'.repeat(5);
     $('selectionTools').hidden = true;
     $('sortTools').hidden = true;
+    $('searchTools').hidden = true;
     document.body.classList.add('loading');
     if (!reducedMotion && hadLoadedTape) {
       const outgoing = $('cassette').animate(
@@ -1165,8 +1154,7 @@ FORM: Mixtape; selected from the user's approved options. -->
       $('tracklist').querySelector('#retryYear')?.addEventListener('click', () => { state.year = null; loadYear(year); });
       $('tapeSummary').textContent = 'Could not load this tape';
       $('counter').textContent = '--:--';
-      $('meterA').style.width = '0';
-      $('meterB').style.width = '0';
+      $('meterKept').style.width = '0%';
     } finally {
       if (request === state.request) {
         document.body.classList.remove('loading');
@@ -1275,9 +1263,9 @@ FORM: Mixtape; selected from the user's approved options. -->
     ctx.fillStyle = ink;
     ctx.font = '16px "Special Elite", "Courier New", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('SIDE A / B', 88, 152);
+    ctx.fillText('THE COMPLETE YEAR', 88, 152);
     ctx.textAlign = 'right';
-    ctx.fillText('C60 · TYPE II', 552, 152);
+    ctx.fillText('NO TIME LIMIT', 552, 152);
     ctx.textAlign = 'left';
     ctx.save();
     ctx.translate(88, 262);
@@ -1551,6 +1539,7 @@ FORM: Mixtape; selected from the user's approved options. -->
   }
 
   async function loadSharedTape() {
+    $('searchTools').hidden = true;
     $('tracklist').innerHTML = '<p class="loading-state">Loading this shared mixtape…</p>';
     let cachedTape = null;
     try {
@@ -1606,6 +1595,7 @@ FORM: Mixtape; selected from the user's approved options. -->
     }
   }
 
+  $('trackSearch').addEventListener('input', renderTracklist);
   $('selectAll').addEventListener('click', () => {
     state.selected = new Set(state.songs.filter(song => song.id).map(song => song.id));
     state.selectionsByYear.set(state.year, new Set(state.selected));
@@ -1780,6 +1770,7 @@ FORM: Mixtape; selected from the user's approved options. -->
     $('tracklist').innerHTML = `<div class="error-state">${esc(message)}<br><button type="button" id="reloadAccount">Reload account</button></div>`;
     $('reloadAccount').addEventListener('click', () => window.location.reload());
     $('sortTools').hidden = true;
+    $('searchTools').hidden = true;
     $('tapeSummary').textContent = 'Account needs verification';
     setFeedback(message, true);
     updateActionButtons();
