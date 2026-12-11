@@ -540,7 +540,7 @@ FORM: Mixtape; selected from the user's approved options. -->
   <p class="brand">Yearly Discoveries</p>
   <nav class="head-links" aria-label="Account" data-owner>
     <a href="/faq">FAQ</a>
-    <a href="/logout">Log out</a>
+    <a href="/api/logout" id="logoutLink">Log out</a>
   </nav>
 </header>
 <p class="connection-note" id="connectionNote" role="status" aria-live="polite" hidden></p>
@@ -604,7 +604,7 @@ FORM: Mixtape; selected from the user's approved options. -->
     <p id="dialogSummary"></p>
     <label for="playlistName">Playlist name</label>
     <input id="playlistName" type="text" maxlength="100" />
-    <p class="private-note">A new <strong>private</strong> playlist will be created. Your existing playlists won't be changed.</p>
+    <p class="private-note">A new <strong>private</strong> playlist will be created with this tape as its cover art. Your existing playlists won't be changed.</p>
     <p class="dialog-error" id="dialogError" role="alert"></p>
     <div class="dialog-actions">
       <button class="cancel" type="button" id="cancelRecord">Not yet</button>
@@ -659,6 +659,7 @@ FORM: Mixtape; selected from the user's approved options. -->
   const state = {
     startYear: 2015,
     endYear: new Date().getFullYear(),
+    userId: null,
     year: null,
     songs: [],
     selected: new Set(),
@@ -669,6 +670,7 @@ FORM: Mixtape; selected from the user's approved options. -->
     recording: false,
     sharing: false
   };
+  const offlineDBName = 'yearly-discoveries-tapes-v1';
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sorters = {
     release: (a, b) => a.releaseDate.localeCompare(b.releaseDate) || a.name.localeCompare(b.name),
@@ -718,6 +720,162 @@ FORM: Mixtape; selected from the user's approved options. -->
     return {status: response.status, message: text || `Request failed (${response.status}).`};
   }
 
+  function openOfflineDB() {
+    if (!window.indexedDB) return Promise.reject(new Error('This browser does not support saved tapes.'));
+    return new Promise((resolve, reject) => {
+      const request = window.indexedDB.open(offlineDBName, 1);
+      let blocked = false;
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('tapes')) db.createObjectStore('tapes', {keyPath:'key'});
+        if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', {keyPath:'key'});
+      };
+      request.onsuccess = () => {
+        if (blocked) {
+          request.result.close();
+          return;
+        }
+        request.result.onversionchange = () => request.result.close();
+        resolve(request.result);
+      };
+      request.onerror = () => reject(request.error || new Error('Could not open saved tapes.'));
+      request.onblocked = () => {
+        blocked = true;
+        reject(new Error('Saved tapes are blocked by another open tab.'));
+      };
+    });
+  }
+
+  function requestResult(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Saved tape storage failed.'));
+    });
+  }
+
+  function transactionResult(transaction) {
+    return new Promise((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error || new Error('Saved tape storage failed.'));
+      transaction.onabort = () => reject(transaction.error || new Error('Saved tape storage was interrupted.'));
+    });
+  }
+
+  async function readOfflineTape(key) {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction('tapes', 'readonly');
+      const done = transactionResult(transaction);
+      const record = await requestResult(transaction.objectStore('tapes').get(key));
+      await done;
+      return record || null;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function writeOfflineTape(record) {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction('tapes', 'readwrite');
+      const done = transactionResult(transaction);
+      transaction.objectStore('tapes').put({...record, schemaVersion:1, cachedAt:new Date().toISOString()});
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function deleteOfflineTape(key) {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction('tapes', 'readwrite');
+      const done = transactionResult(transaction);
+      transaction.objectStore('tapes').delete(key);
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function readOfflineSetting(key) {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction('settings', 'readonly');
+      const done = transactionResult(transaction);
+      const setting = await requestResult(transaction.objectStore('settings').get(key));
+      await done;
+      return setting?.value ?? null;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function writeOfflineAccountSettings(userId, range) {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction('settings', 'readwrite');
+      const done = transactionResult(transaction);
+      const settings = transaction.objectStore('settings');
+      settings.put({key:'active-user', value:userId});
+      settings.put({key:'year-range', value:range});
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function clearPrivateTapeCache() {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction(['tapes', 'settings'], 'readwrite');
+      const done = transactionResult(transaction);
+      const tapes = transaction.objectStore('tapes');
+      const keys = await requestResult(tapes.getAllKeys());
+      for (const key of keys) if (String(key).startsWith('owner:')) tapes.delete(key);
+      transaction.objectStore('settings').delete('active-user');
+      transaction.objectStore('settings').delete('year-range');
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function clearPrivateTapesForAccountSwitch() {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction('tapes', 'readwrite');
+      const done = transactionResult(transaction);
+      const tapes = transaction.objectStore('tapes');
+      const keys = await requestResult(tapes.getAllKeys());
+      for (const key of keys) if (String(key).startsWith('owner:')) tapes.delete(key);
+      await done;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function listCachedYears(userId) {
+    const db = await openOfflineDB();
+    try {
+      const transaction = db.transaction('tapes', 'readonly');
+      const done = transactionResult(transaction);
+      const keys = await requestResult(transaction.objectStore('tapes').getAllKeys());
+      await done;
+      return keys
+        .map(key => {
+          const value = String(key);
+          const prefix = `owner:${userId}:`;
+          const year = value.startsWith(prefix) ? value.slice(prefix.length) : '';
+          return /^\d{4}$/.test(year) ? Number(year) : null;
+        })
+        .filter(Number.isInteger)
+        .sort((a, b) => a - b);
+    } finally {
+      db.close();
+    }
+  }
+
   function contrastingInk(color) {
     const rgb = color.slice(1).match(/.{2}/g).map(value => {
       const channel = parseInt(value, 16) / 255;
@@ -727,8 +885,12 @@ FORM: Mixtape; selected from the user's approved options. -->
     return luminance > .179 ? '#000000' : '#ffffff';
   }
 
+  function colorsFor(year) {
+    return palette[Math.max(0, state.endYear - year) % palette.length];
+  }
+
   function themeFor(year) {
-    const colors = palette[Math.max(0, state.endYear - year) % palette.length];
+    const colors = colorsFor(year);
     const root = document.documentElement.style;
     root.setProperty('--tape', colors.tape);
     root.setProperty('--accent', colors.accent);
@@ -743,7 +905,7 @@ FORM: Mixtape; selected from the user's approved options. -->
     for (let year = state.endYear; year >= state.startYear; year--) years.push(year);
     $('yearRack').innerHTML = years.map((year, index) => {
       const current = year === state.year;
-      const color = palette[Math.max(0, state.endYear - year) % palette.length].tape;
+      const color = colorsFor(year).tape;
       const button = `<button type="button" class="year-case" style="--case-color:${color}" data-year="${year}" aria-label="${year} discoveries" ${current ? 'aria-current="true"' : ''}><strong>${year}</strong><small>${current ? 'on the deck' : 'load tape'}</small></button>`;
       return index === 0 ? `${button}<span class="shelf-divider" aria-hidden="true"></span>` : button;
     }).join('');
@@ -869,6 +1031,32 @@ FORM: Mixtape; selected from the user's approved options. -->
     node.innerHTML = `${esc(message)}${link ? ` <a href="${esc(link)}" target="_blank" rel="noopener">Open playlist</a>` : ''}`;
   }
 
+  async function fetchYearTape(year, request) {
+    let response = await fetch(`/api/songs?year=${encodeURIComponent(year)}`);
+    if (response.status !== 202) {
+      if (!response.ok) throw await responseError(response);
+      return response.json();
+    }
+
+    let job = await response.json();
+    if (typeof job.jobId !== 'string' || !job.jobId) throw new Error('The server returned an invalid scan job.');
+    for (let attempt = 0; attempt < 240 && request === state.request; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      if (request !== state.request) return null;
+      response = await fetch(`/api/jobs/${encodeURIComponent(job.jobId)}`);
+      if (request !== state.request) return null;
+      if (!response.ok) throw await responseError(response);
+      job = await response.json();
+      if (request !== state.request) return null;
+      if (job.status === 'succeeded') return job.tracks;
+      if (job.status === 'failed') throw {message:job.message || 'The Spotify scan failed.'};
+      if (job.status !== 'queued' && job.status !== 'running') throw new Error('The server returned an invalid scan status.');
+      $('tapeSummary').textContent = job.status === 'queued' ? 'Waiting for the scan…' : 'Scanning your playlists…';
+    }
+    if (request !== state.request) return null;
+    throw new Error('This scan is taking longer than expected. Try loading this year again.');
+  }
+
   async function loadYear(year) {
     if (year < state.startYear || year > state.endYear || year === state.year && state.songs.length) return;
     const request = ++state.request;
@@ -896,12 +1084,38 @@ FORM: Mixtape; selected from the user's approved options. -->
       outgoing.cancel();
     }
 
+    let cachedTape = null;
+    if (state.userId) {
+      try {
+        cachedTape = await readOfflineTape(`owner:${state.userId}:${year}`);
+        if (request !== state.request) return;
+        if (cachedTape && cachedTape.schemaVersion === 1 && cachedTape.kind === 'owner' &&
+            cachedTape.userId === state.userId && cachedTape.year === year &&
+            Array.isArray(cachedTape.tracks) && cachedTape.tracks.every(song => song && typeof song.id === 'string')) {
+          state.songs = cachedTape.tracks.filter(song => song && typeof song.id === 'string');
+          const saved = state.selectionsByYear.get(year);
+          state.selected = saved
+            ? new Set([...saved].filter(id => state.songs.some(song => song.id === id)))
+            : new Set(state.songs.map(song => song.id));
+          $('tracklist').innerHTML = '';
+          renderTracklist();
+          state.selectionsByYear.set(year, new Set(state.selected));
+          const savedAt = cachedTape.cachedAt ? new Date(cachedTape.cachedAt) : null;
+          const label = savedAt && !Number.isNaN(savedAt.valueOf())
+            ? `Saved ${new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(savedAt)}`
+            : 'Saved on this device';
+          setFeedback(`${label} · showing this tape while it refreshes.`);
+        }
+      } catch (error) {
+        console.warn('Could not read the saved tape cache.', error);
+      }
+    }
+
     try {
-      const response = await fetch(`/api/songs?year=${encodeURIComponent(year)}`);
+      if (!navigator.onLine) throw new TypeError('Offline');
+      const songs = await fetchYearTape(year, request);
       if (request !== state.request) return;
-      if (!response.ok) throw await responseError(response);
-      const songs = await response.json();
-      if (request !== state.request) return;
+      if (songs === null) return;
       if (!Array.isArray(songs)) throw {message:'Spotify returned an unexpected song list.'};
 
       state.songs = songs.filter(song => song && typeof song.id === 'string');
@@ -912,18 +1126,36 @@ FORM: Mixtape; selected from the user's approved options. -->
       $('tracklist').innerHTML = '';
       renderTracklist();
       state.selectionsByYear.set(year, new Set(state.selected));
+      if (state.userId) {
+        try {
+          await writeOfflineTape({
+            key:`owner:${state.userId}:${year}`, kind:'owner', userId:state.userId,
+            year, tracks:state.songs
+          });
+          setFeedback('This tape is saved on this device for offline browsing.');
+        } catch (error) {
+          console.warn('Could not save this tape for offline browsing.', error);
+          setFeedback('Loaded online, but this browser could not save an offline copy.', true);
+        }
+      }
     } catch (error) {
       if (request !== state.request) return;
+      if (cachedTape && cachedTape.schemaVersion === 1 && cachedTape.kind === 'owner' &&
+          cachedTape.userId === state.userId && cachedTape.year === year &&
+          Array.isArray(cachedTape.tracks) && cachedTape.tracks.every(song => song && typeof song.id === 'string')) {
+        setFeedback('Could not refresh this tape. Showing the saved copy from this device.', true);
+        return;
+      }
       const status = Number(error?.status) || 0;
       const login = status === 401 || error?.code === 'unauthorized' || error?.code === 'spotify_session_expired';
       const offline = !navigator.onLine || error instanceof TypeError;
       const message = offline
-        ? `${year} discoveries are not saved offline. Reconnect to load this tape.`
+        ? `${year} discoveries have not been downloaded to this device yet.`
         : error?.message || 'The request failed.';
       const suggestion = offline
-        ? 'The app shell is available offline; Spotify data and playlist creation need a connection.'
+        ? 'Reconnect and sign in to download this tape. Recording and sharing still need a connection.'
         : error?.suggestion || 'Try again in a moment.';
-      $('tracklist').innerHTML = `<div class="error-state"><strong>Couldn’t load ${year} discoveries.</strong><br>${esc(message)}<br>${esc(suggestion)}${login ? ' <a href="/login">Log in again</a>' : ''}<br><button type="button" id="retryYear">Try again</button></div>`;
+      $('tracklist').innerHTML = `<div class="error-state"><strong>Couldn’t load ${year} discoveries.</strong><br>${esc(message)}<br>${esc(suggestion)}${login ? ' <a href="/api/login">Log in again</a>' : ''}<br><button type="button" id="retryYear">Try again</button></div>`;
       $('tracklist').querySelector('#retryYear')?.addEventListener('click', () => { state.year = null; loadYear(year); });
       $('tapeSummary').textContent = 'Could not load this tape';
       $('counter').textContent = '--:--';
@@ -962,6 +1194,140 @@ FORM: Mixtape; selected from the user's approved options. -->
     $('recordDialog').showModal();
   }
 
+  const coverSize = 640;
+  const coverFonts = ['112px "Permanent Marker"', '20px "Silkscreen"', '16px "Special Elite"'];
+
+  function coverRoundRect(ctx, x, y, width, height, radius) {
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + width, y, x + width, y + height, radius);
+    ctx.arcTo(x + width, y + height, x, y + height, radius);
+    ctx.arcTo(x, y + height, x, y, radius);
+    ctx.arcTo(x, y, x + width, y, radius);
+    ctx.closePath();
+  }
+
+  function drawCoverReel(ctx, x, y, ink) {
+    const radius = 27;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = '#f3efe0';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.fillStyle = ink;
+    for (const [from, to] of [[0, .12], [.33, .45], [.66, .78]]) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, radius - 2, -Math.PI / 2 + from * Math.PI * 2, -Math.PI / 2 + to * Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Paints the on-screen cassette as a square image so the Spotify playlist cover matches the tape.
+  function drawTapeCover(ctx, {year, colors, counter}) {
+    const ink = '#1b1030';
+    const paper = '#fff9d6';
+    ctx.fillStyle = colors.desk;
+    ctx.fillRect(0, 0, coverSize, coverSize);
+    ctx.fillStyle = 'rgba(0, 0, 0, .07)';
+    for (let line = 0; line < coverSize; line += 38) {
+      ctx.fillRect(0, line, coverSize, 2);
+      ctx.fillRect(line, 0, 2, coverSize);
+    }
+
+    ctx.save();
+    ctx.translate(coverSize / 2, coverSize / 2);
+    ctx.rotate(-1.5 * Math.PI / 180);
+    ctx.translate(-coverSize / 2, -coverSize / 2);
+
+    coverRoundRect(ctx, 54, 114, 560, 440, 28);
+    ctx.fillStyle = ink;
+    ctx.fill();
+    coverRoundRect(ctx, 40, 100, 560, 440, 28);
+    ctx.fillStyle = colors.tape;
+    ctx.fill();
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    ctx.save();
+    coverRoundRect(ctx, 64, 124, 512, 260, 14);
+    ctx.fillStyle = paper;
+    ctx.fill();
+    ctx.clip();
+    ctx.globalAlpha = .37;
+    ctx.fillStyle = colors.accent;
+    for (let line = 172; line < 384; line += 48) ctx.fillRect(64, line, 512, 3);
+    ctx.restore();
+    coverRoundRect(ctx, 64, 124, 512, 260, 14);
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    ctx.fillStyle = ink;
+    ctx.font = '16px "Special Elite", "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('SIDE A / B', 88, 152);
+    ctx.textAlign = 'right';
+    ctx.fillText('C60 · TYPE II', 552, 152);
+    ctx.textAlign = 'left';
+    ctx.save();
+    ctx.translate(88, 262);
+    ctx.rotate(-Math.PI / 180);
+    ctx.font = '112px "Permanent Marker", cursive';
+    ctx.fillText(String(year), 0, 0);
+    ctx.font = '60px "Permanent Marker", cursive';
+    ctx.fillText('Discoveries', 0, 50);
+    ctx.restore();
+    ctx.font = '22px "Permanent Marker", cursive';
+    ctx.fillText('Actually released this year ♥', 88, 358);
+
+    coverRoundRect(ctx, 104, 408, 432, 76, 38);
+    ctx.fillStyle = ink;
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = '#765432';
+    ctx.fillRect(152, 443, 336, 6);
+    drawCoverReel(ctx, 152, 446, ink);
+    drawCoverReel(ctx, 488, 446, ink);
+
+    coverRoundRect(ctx, 254, 496, 132, 32, 4);
+    ctx.fillStyle = ink;
+    ctx.fill();
+    ctx.fillStyle = paper;
+    ctx.font = '20px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(counter, 320, 519);
+    ctx.restore();
+  }
+
+  async function loadCoverFonts() {
+    if (!document.fonts?.load) return;
+    const loading = Promise.allSettled(coverFonts.map(font => document.fonts.load(font)));
+    await Promise.race([loading, new Promise(resolve => setTimeout(resolve, 2000))]);
+  }
+
+  // Returns a base64 JPEG under Spotify's 256 KB limit, or null so playlist creation continues without a cover.
+  async function tapeCoverImage(year, seconds) {
+    try {
+      await loadCoverFonts();
+      const canvas = document.createElement('canvas');
+      canvas.width = coverSize;
+      canvas.height = coverSize;
+      drawTapeCover(canvas.getContext('2d'), {year, colors:colorsFor(year), counter:clock(seconds)});
+      for (const quality of [.9, .8, .7, .55]) {
+        const encoded = canvas.toDataURL('image/jpeg', quality).split(',')[1];
+        if (encoded && encoded.length <= 256 * 1024) return encoded;
+      }
+    } catch (error) {
+      console.warn('Could not render the tape cover', error);
+    }
+    return null;
+  }
+
   async function createPlaylist() {
     if (state.recording) return;
     if (!navigator.onLine) {
@@ -985,10 +1351,13 @@ FORM: Mixtape; selected from the user's approved options. -->
     $('dialogError').className = 'dialog-error';
     $('dialogError').textContent = '';
     try {
+      const year = state.year;
+      const seconds = selected.reduce((sum, song) => sum + durationSeconds(song), 0);
+      const coverImage = await tapeCoverImage(year, seconds);
       const response = await fetch('/api/playlists', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({year:state.year,name,trackIds:selected.map(song => song.id)})
+        body: JSON.stringify({year,name,trackIds:selected.map(song => song.id),...(coverImage ? {coverImage} : {})})
       });
       if (!response.ok) {
         const error = await responseError(response);
@@ -996,8 +1365,9 @@ FORM: Mixtape; selected from the user's approved options. -->
       }
       const result = await response.json();
       const playlistURL = safeSpotifyURL(result.spotifyUrl);
+      const coverNote = result.coverUploaded ? ' Your tape is its cover art; Spotify may take a moment to show it.' : result.coverWarning ? ` ${result.coverWarning}` : '';
       $('dialogTitle').textContent = 'Mixtape recorded';
-      $('dialogSummary').textContent = `“${result.name}” is now in your Spotify playlists.`;
+      $('dialogSummary').textContent = `“${result.name}” is now in your Spotify playlists.${coverNote}`;
       button.hidden = true;
       $('cancelRecord').textContent = 'Done';
       if (playlistURL) {
@@ -1157,30 +1527,74 @@ FORM: Mixtape; selected from the user's approved options. -->
     }
   }
 
+  function renderSharedTape(tape, offline = false) {
+    state.year = tape.year;
+    state.endYear = tape.endYear;
+    state.songs = tape.tracks;
+    state.selected = new Set(tape.tracks.map(song => song.id));
+    themeFor(tape.year);
+    $('tapeTitle').textContent = `${tape.year} Discoveries`;
+    $('tapeSummary').textContent = offline ? 'Saved copy · offline' : '';
+    document.title = `${tape.year} Discoveries — Shared mixtape`;
+    renderTracklist();
+    if (offline) {
+      setFeedback('Offline copy. Link access and revocation cannot be checked until you reconnect.', true);
+    } else if (tape.unavailable) {
+      setFeedback(`${tape.unavailable} song${tape.unavailable === 1 ? ' is' : 's are'} currently unavailable on Spotify. Their places in the tape have been kept.`, true);
+    }
+  }
+
   async function loadSharedTape() {
     $('tracklist').innerHTML = '<p class="loading-state">Loading this shared mixtape…</p>';
+    let cachedTape = null;
+    try {
+      cachedTape = await readOfflineTape(`public:${state.sharedID}`);
+    } catch (error) {
+      console.warn('Could not read the saved shared tape.', error);
+    }
     try {
       const response = await fetch(`/api/shared-tapes/${state.sharedID}`);
-      if (!response.ok) throw await responseError(response);
+      if (!response.ok) {
+        const error = await responseError(response);
+        if (response.status === 404 || response.status === 410) {
+          try { await deleteOfflineTape(`public:${state.sharedID}`); }
+          catch (storageError) { console.warn('Could not remove an unavailable shared tape copy.', storageError); }
+        }
+        throw error;
+      }
       const tape = await response.json();
-      if (!Number.isInteger(tape.year) || !Number.isInteger(tape.endYear) || !Array.isArray(tape.tracks)) {
+      if (!Number.isInteger(tape.year) || !Number.isInteger(tape.endYear) || !Array.isArray(tape.tracks) ||
+          !tape.tracks.every(song => song && typeof song.id === 'string')) {
         throw new Error('The server returned an invalid shared tape.');
       }
-      state.year = tape.year;
-      state.endYear = tape.endYear;
-      state.songs = tape.tracks;
-      state.selected = new Set(tape.tracks.map(song => song.id));
-      themeFor(tape.year);
-      $('tapeTitle').textContent = `${tape.year} Discoveries`;
-      document.title = `${tape.year} Discoveries — Shared mixtape`;
-      renderTracklist();
-      if (tape.unavailable) {
-        setFeedback(`${tape.unavailable} song${tape.unavailable === 1 ? ' is' : 's are'} currently unavailable on Spotify. Their places in the tape have been kept.`, true);
+      renderSharedTape(tape);
+      try {
+        await writeOfflineTape({
+          key:`public:${state.sharedID}`, kind:'public', shareID:state.sharedID,
+          year:tape.year, endYear:tape.endYear, tracks:tape.tracks, unavailable:tape.unavailable
+        });
+      } catch (error) {
+        console.warn('Could not save this shared tape for offline browsing.', error);
+        setFeedback('Loaded online, but this browser could not save an offline copy.', true);
       }
     } catch (error) {
+      if (error?.status === 404 || error?.status === 410) {
+        $('tapeTitle').textContent = 'Shared mixtape';
+        $('tapeSummary').textContent = 'This link is no longer available';
+        $('tracklist').innerHTML = `<div class="error-state">${esc(error?.message || 'This shared tape is no longer available.')}</div>`;
+        return;
+      }
+      const offline = !navigator.onLine || error instanceof TypeError;
+      if (offline && cachedTape && cachedTape.schemaVersion === 1 && cachedTape.kind === 'public' &&
+          cachedTape.shareID === state.sharedID && Number.isInteger(cachedTape.year) &&
+          Number.isInteger(cachedTape.endYear) && Array.isArray(cachedTape.tracks) &&
+          cachedTape.tracks.every(song => song && typeof song.id === 'string')) {
+        renderSharedTape(cachedTape, true);
+        return;
+      }
       $('tapeTitle').textContent = 'Shared mixtape';
       $('tapeSummary').textContent = 'Could not load this tape';
-      const message = !navigator.onLine ? 'Connect to load this shared tape. Shared songs are not saved offline.' : error?.message || 'Could not reach the shared tape.';
+      const message = !navigator.onLine ? 'This shared tape has not been downloaded to this device yet. Connect to load it.' : error?.message || 'Could not reach the shared tape.';
       $('tracklist').innerHTML = `<div class="error-state">${esc(message)}<br>${esc(error?.suggestion || '')}<br><button type="button" id="retrySharedTape">Try again</button></div>`;
       $('retrySharedTape').addEventListener('click', loadSharedTape);
     }
@@ -1236,6 +1650,32 @@ FORM: Mixtape; selected from the user's approved options. -->
     if (next >= state.startYear && next <= state.endYear) loadYear(next);
   });
 
+  $('logoutLink').addEventListener('click', async event => {
+    event.preventDefault();
+    const link = $('logoutLink');
+    link.setAttribute('aria-disabled', 'true');
+    try {
+      await clearPrivateTapeCache();
+      offlineChannel?.postMessage({type:'logout', userId:state.userId});
+      window.location.href = '/api/logout';
+    } catch (error) {
+      console.error('Could not clear private offline tapes before logout.', error);
+      link.removeAttribute('aria-disabled');
+      setFeedback('Could not safely clear saved private tapes. Please keep this account open and try logging out again.', true);
+    }
+  });
+
+  function showStartupError(error) {
+    const status = Number(error?.status) || 0;
+    const login = status === 401 || error?.code === 'unauthorized' || error?.code === 'spotify_session_expired';
+    const offline = !navigator.onLine || error instanceof TypeError;
+    const message = offline
+      ? 'Offline access needs a previously saved tape on this device. No account data was available to open.'
+      : `Could not load your account: ${error?.message || 'Request failed.'}`;
+    $('tracklist').innerHTML = `<div class="error-state">${esc(message)}${login ? ' <a href="/api/login">Log in again</a>' : ''}<br><button type="button" id="retryStartup">Try again</button></div>`;
+    $('tracklist').querySelector('#retryStartup')?.addEventListener('click', start);
+  }
+
   async function start() {
     if (state.sharedID) {
       document.querySelectorAll('[data-owner]').forEach(node => { node.hidden = true; });
@@ -1243,28 +1683,69 @@ FORM: Mixtape; selected from the user's approved options. -->
       await loadSharedTape();
       return;
     }
+    let userId;
+    let offline = false;
+    let cachedYears = [];
     try {
-      const response = await fetch('/api/config');
-      if (!response.ok) throw await responseError(response);
-      const config = await response.json();
+      if (!navigator.onLine) throw new TypeError('Offline');
+      const configResponse = await fetch('/api/config');
+      if (!configResponse.ok) throw await responseError(configResponse);
+      const config = await configResponse.json();
       if (!Number.isInteger(config.startYear) || !Number.isInteger(config.endYear) || config.startYear > config.endYear) {
         throw new Error('Invalid year range.');
       }
       state.startYear = config.startYear;
       state.endYear = config.endYear;
+      const userResponse = await fetch('/api/me');
+      if (!userResponse.ok) throw await responseError(userResponse);
+      const identity = await userResponse.json();
+      if (typeof identity.userId !== 'string' || !identity.userId) throw new Error('The server returned an invalid account identity.');
+      userId = identity.userId;
     } catch (error) {
-      const offline = !navigator.onLine || error instanceof TypeError;
-      const message = offline
-        ? 'The app shell is available, but Spotify discoveries are not saved offline. Reconnect and sign in to load them.'
-        : `Could not load year settings: ${error?.message || 'Request failed.'}`;
-      $('tracklist').innerHTML = `<div class="error-state">${esc(message)}<br><button type="button" id="retryStartup">Try again</button></div>`;
-      $('tracklist').querySelector('#retryStartup')?.addEventListener('click', start);
-      return;
+      offline = !navigator.onLine || error instanceof TypeError;
+      if (!offline) {
+        showStartupError(error);
+        return;
+      }
+      try {
+        userId = await readOfflineSetting('active-user');
+        const range = await readOfflineSetting('year-range');
+        if (typeof userId !== 'string' || !range || !Number.isInteger(range.startYear) || !Number.isInteger(range.endYear)) {
+          throw new Error('No saved account settings are available.');
+        }
+        state.startYear = range.startYear;
+        state.endYear = range.endYear;
+        cachedYears = await listCachedYears(userId);
+        if (!cachedYears.length) throw new Error('No tapes have been saved on this device yet.');
+      } catch (storageError) {
+        console.warn('Could not open private offline account data.', storageError);
+        showStartupError(error);
+        return;
+      }
+    }
+    state.userId = userId;
+    if (!offline) {
+      try {
+        const previousUserId = await readOfflineSetting('active-user');
+        await writeOfflineAccountSettings(userId, {startYear:state.startYear, endYear:state.endYear});
+        offlineChannel?.postMessage({type:'account-changed', userId});
+        if (previousUserId && previousUserId !== userId) {
+          try {
+            await clearPrivateTapesForAccountSwitch();
+          } catch (error) {
+            console.error('Could not clear the previous account offline tapes.', error);
+            setFeedback('This account is isolated, but the previous account’s saved tapes could not be removed from this device.', true);
+          }
+        }
+      } catch (error) {
+        console.warn('Could not update offline account settings.', error);
+        setFeedback('Online account ready, but offline account settings could not be saved.', true);
+      }
     }
     state.year = state.endYear;
     renderYearRack();
     state.year = null;
-    await loadYear(state.endYear);
+    await loadYear(offline ? Math.max(...cachedYears) : state.endYear);
   }
 
   function updateActionButtons() {
@@ -1273,13 +1754,47 @@ FORM: Mixtape; selected from the user's approved options. -->
     $('shareButton').disabled = unavailable || state.sharing;
   }
 
+  let offlineChannel = null;
+  if ('BroadcastChannel' in window) {
+    try {
+      offlineChannel = new BroadcastChannel('yearly-discoveries-offline-v1');
+    } catch (error) {
+      console.warn('Could not coordinate offline account changes across tabs.', error);
+    }
+  }
+
+  function detachPrivateView(message) {
+    state.request++;
+    state.userId = null;
+    state.year = null;
+    state.songs = [];
+    state.selected.clear();
+    state.selectionsByYear.clear();
+    $('tracklist').innerHTML = `<div class="error-state">${esc(message)}<br><button type="button" id="reloadAccount">Reload account</button></div>`;
+    $('reloadAccount').addEventListener('click', () => window.location.reload());
+    $('sortTools').hidden = true;
+    $('tapeSummary').textContent = 'Account needs verification';
+    setFeedback(message, true);
+    updateActionButtons();
+  }
+
+  offlineChannel?.addEventListener('message', event => {
+    const data = event.data;
+    if (state.sharedID || !data || typeof data !== 'object') return;
+    if (data.type === 'logout' && data.userId === state.userId) {
+      detachPrivateView('This Spotify account was signed out in another tab.');
+    } else if (data.type === 'account-changed' && data.userId !== state.userId) {
+      detachPrivateView('A different Spotify account was opened in another tab.');
+    }
+  });
+
   function updateConnectivity() {
     const note = $('connectionNote');
     note.hidden = navigator.onLine;
     if (!navigator.onLine) {
       note.textContent = state.sharedID
-        ? 'Offline — shared tapes need a connection. Songs already visible stay in this tab only; they are not saved offline.'
-        : 'Offline — only the app shell is available after reload. The year already loaded in this tab may remain visible; Spotify data is not saved on this device. Reconnect to browse, record, or share tapes.';
+        ? 'Offline — showing a saved shared tape is possible on this device; link access and revocation cannot be checked.'
+        : 'Offline — downloaded tapes remain available on this device. Undownloaded years, recording and sharing need a connection.';
     }
     updateActionButtons();
   }
@@ -1288,12 +1803,12 @@ FORM: Mixtape; selected from the user's approved options. -->
   window.addEventListener('offline', updateConnectivity);
   updateConnectivity();
 
-  if (!state.sharedID && 'serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(error => {
       console.error('offline app shell registration failed', error);
       setFeedback('Could not prepare the offline app shell. Online use is still available.', true);
     });
-  } else if (!state.sharedID) {
+  } else {
     setFeedback('This browser does not support the offline app shell. Online use is still available.', true);
   }
 

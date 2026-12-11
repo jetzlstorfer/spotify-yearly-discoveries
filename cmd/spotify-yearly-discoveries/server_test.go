@@ -90,21 +90,18 @@ func TestServeConfig_StartYearEnv_Invalid(t *testing.T) {
 	}
 }
 
-func TestServeIndex_NoSession(t *testing.T) {
+func TestServeIndex_IsPublicStaticShell(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 
 	serveIndex(w, req)
 
 	resp := w.Result()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("expected redirect 302, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
-	if loc := resp.Header.Get("Location"); loc != "/login" {
-		t.Errorf("Location = %q, want %q", loc, "/login")
-	}
-	if cacheControl := resp.Header.Get("Cache-Control"); cacheControl != "private, no-store" {
-		t.Errorf("Cache-Control = %q, want %q", cacheControl, "private, no-store")
+	if cacheControl := resp.Header.Get("Cache-Control"); cacheControl != "no-store" {
+		t.Errorf("Cache-Control = %q, want %q", cacheControl, "no-store")
 	}
 }
 
@@ -115,7 +112,7 @@ func TestPWAAssetRoutes(t *testing.T) {
 		contentType string
 		contains    string
 	}{
-		{path: "/sw.js", contentType: "application/javascript; charset=utf-8", contains: "yearly-discoveries-shell-v1"},
+		{path: "/sw.js", contentType: "application/javascript; charset=utf-8", contains: "yearly-discoveries-shell-v2"},
 		{path: "/manifest.webmanifest", contentType: "application/manifest+json; charset=utf-8", contains: "Yearly Discoveries Mixtape"},
 		{path: "/icon.svg", contentType: "image/svg+xml; charset=utf-8", contains: "<svg"},
 	}

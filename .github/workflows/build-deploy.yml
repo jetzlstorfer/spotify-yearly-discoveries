@@ -1,17 +1,12 @@
-name: Build and Deploy to Azure Container Apps
+name: Build and Deploy Static Web Apps
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
-env:
-  APP_NAME: spotify-yearly-discoveries
-
 permissions:
-  id-token: write
   contents: read
 
 jobs:
@@ -29,10 +24,18 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          version: v2.16.0
 
-      - name: Run tests
+      - name: Lint Azure Functions build
+        run: golangci-lint run --build-tags azurefunctions ./cmd/spotify-yearly-discoveries
+
+      - name: Run Go tests
         run: go test ./...
+
+      - name: Test Azure Functions build and handlers
+        run: |
+          go test -tags azurefunctions ./cmd/spotify-yearly-discoveries
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags azurefunctions -o /tmp/spotify-yearly-discoveries-functions ./cmd/spotify-yearly-discoveries
 
       - name: Set up Node
         uses: actions/setup-node@v6
@@ -43,22 +46,28 @@ jobs:
         run: node --test cmd/spotify-yearly-discoveries/web/*.test.cjs
 
       - name: Validate infrastructure
-        run: |
-          az bicep build --file infra/main.bicep --stdout > /dev/null
-          az bicep build --file infra/app.bicep --stdout > /dev/null
+        run: az bicep build --file infra/main.bicep --stdout > /dev/null
 
-      - name: Build binary
-        run: go build -o spotify-yearly-discoveries ./cmd/spotify-yearly-discoveries
+      - name: Build batch binary
+        run: go build -o /tmp/spotify-yearly-discoveries ./cmd/spotify-yearly-discoveries
 
-  build-and-deploy:
+  deploy:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
     env:
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
       - name: Log in to Azure
         uses: azure/login@v3
@@ -67,8 +76,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # Step 1: Deploy base infrastructure (ACR, environment, identity)
-      - name: Deploy base infrastructure
+      - name: Provision Static Web Apps and Functions
         uses: azure/arm-deploy@v2
         id: infra
         with:
@@ -76,39 +84,50 @@ jobs:
           resourceGroupName: ${{ env.RESOURCE_GROUP }}
           template: ./infra/main.bicep
           parameters: >-
-            appName=${{ env.APP_NAME }}
-          failOnStdErr: false
-
-      # Step 2: Build and push image to ACR (image now exists before app deploy)
-      - name: Log in to ACR
-        run: az acr login --name ${{ steps.infra.outputs.acrName }}
-
-      - name: Build and push container image
-        run: |
-          IMAGE="${{ steps.infra.outputs.acrLoginServer }}/${{ env.APP_NAME }}:${{ github.sha }}"
-          docker build -t "$IMAGE" .
-          docker push "$IMAGE"
-
-      # Step 3: Deploy Container App (image already exists in ACR)
-      - name: Deploy application
-        uses: azure/arm-deploy@v2
-        id: app
-        with:
-          subscriptionId: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          resourceGroupName: ${{ env.RESOURCE_GROUP }}
-          template: ./infra/app.bicep
-          parameters: >-
-            appName=${{ env.APP_NAME }}
-            containerImage=${{ steps.infra.outputs.acrLoginServer }}/${{ env.APP_NAME }}:${{ github.sha }}
-            environmentId=${{ steps.infra.outputs.environmentId }}
-            identityId=${{ steps.infra.outputs.identityId }}
-            identityClientId=${{ steps.infra.outputs.identityClientId }}
-            shareBlobEndpoint=${{ steps.infra.outputs.shareBlobEndpoint }}
-            acrLoginServer=${{ steps.infra.outputs.acrLoginServer }}
+            appName=spotify-yearly-discoveries
             spotifyId=${{ secrets.SPOTIFY_ID }}
             spotifySecret=${{ secrets.SPOTIFY_SECRET }}
+            sessionEncryptionKey=${{ secrets.SESSION_ENCRYPTION_KEY }}
           failOnStdErr: false
 
-      - name: Show application URL
+      - name: Package Go Functions app
         run: |
-          echo "🚀 App deployed to: https://${{ steps.app.outputs.containerAppFqdn }}"
+          mkdir -p function-package
+          cp functions/host.json function-package/host.json
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags azurefunctions -o function-package/app ./cmd/spotify-yearly-discoveries
+          chmod +x function-package/app
+          (cd function-package && zip -q -r ../function-package.zip .)
+
+      - name: Deploy Go Functions app
+        run: |
+          az functionapp deployment source config-zip \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "${{ steps.infra.outputs.functionsAppName }}" \
+            --src function-package.zip \
+            --build-remote false
+
+      - name: Get Static Web Apps deployment token
+        id: swa
+        run: |
+          token="$(az staticwebapp secrets list \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "${{ steps.infra.outputs.staticWebAppName }}" \
+            --query properties.apiKey --output tsv)"
+          test -n "$token"
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy Static Web App
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.swa.outputs.token }}
+          action: upload
+          app_location: cmd/spotify-yearly-discoveries/web
+          api_location: ''
+          output_location: ''
+          skip_app_build: true
+
+      - name: Show application URLs
+        run: |
+          echo "Static Web App: https://${{ steps.infra.outputs.staticWebAppHostname }}"
+          echo "Functions backend: https://${{ steps.infra.outputs.functionsAppHostname }}"

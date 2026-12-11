@@ -21,6 +21,19 @@ Here are my playlists for [2022](https://open.spotify.com/playlist/4AJnjP36kH39g
 - Have [Go](https://go.dev/) 1.27+ ready on your machine **or** use the provided [Docker](#docker) image
 - Adapt values in the `env` file and copy or rename it to `.env`
 
+### Develop with Podman
+
+The Dev Container includes Go, Make, Node 24, the same golangci-lint release as CI, Azure CLI/Bicep, Functions Core Tools, and Azurite. It needs neither Docker-in-Docker nor host credential mounts. On Windows, start your existing machine with `podman machine start`, set the VS Code user setting `"dev.containers.dockerPath": "podman"`, then choose **Dev Containers: Reopen in Container**. If your network requires an npm proxy, set `NPM_CONFIG_REGISTRY` before launching VS Code or the CLI.
+
+With the Dev Container CLI, the equivalent from the repository root is:
+
+```shell
+devcontainer up --docker-path podman --workspace-folder .
+devcontainer exec --docker-path podman --workspace-folder . make lint
+```
+
+In the container, `go test ./...`, `go test -tags azurefunctions ./cmd/spotify-yearly-discoveries`, and `make test-web` cover the two Go builds and frontend. `make serve` uses the workspace's ignored `.env` and serves the UI at `http://127.0.0.1:8080`. Leave host port 8080 free so the Spotify redirect URI works without changes. Azurite can emulate storage, but it does not emulate Azure managed identity or a linked Static Web Apps backend.
+
 ## Environment variables
 
 ```
@@ -33,6 +46,7 @@ LOG_FILE=log.txt
 ONLY_LOVED_SONGS=true  # set to false to include tracks not saved to your library
 YEAR_TO_CHECK=2025
 SHARE_DATA_DIR=.data/shares  # persistent directory for shared tape selections
+SESSION_ENCRYPTION_KEY=     # Azure Functions only: base64-encoded 32-byte key
 ```
 
 ## Run it (CLI / batch mode)
@@ -55,15 +69,15 @@ SHARE_DATA_DIR=.data/shares  # persistent directory for shared tape selections
 
 ## Web UI
 
-Launch an interactive web UI to browse your discoveries by release year. The UI starts with the current year, lets you keep or skip tracks, and creates a new private playlist only after you confirm:
+Launch an interactive web UI to browse your discoveries by release year. The UI starts with the current year, lets you keep or skip tracks, and creates a new private playlist only after you confirm. In Azure, long scans are queued and the browser polls for completion instead of holding a long API request:
 
 ```
 make serve
 ```
 
-Before running locally, copy `env` to `.env`, set `SPOTIFY_ID` and `SPOTIFY_SECRET`, then add `http://127.0.0.1:8080/callback` to your Spotify application's Redirect URIs. Set `REDIRECT_URI` to that same URL in `.env`. Playlist creation is private and uses the selected songs from the year currently shown.
+Before running locally, copy `env` to `.env`, set `SPOTIFY_ID` and `SPOTIFY_SECRET`, then add `http://127.0.0.1:8080/callback` to your Spotify application's Redirect URIs. Set `REDIRECT_URI` to that same URL in `.env`. Playlist creation is private and uses the selected songs from the year currently shown. The tape from the page (year, colors and total duration) is rendered in the browser and uploaded as the playlist's cover art. This needs the `ugc-image-upload` Spotify permission, so sessions started before it was added must log out and in again; without it the playlist is still created, just without the cover.
 
-The browser can reopen the identity-free app shell offline after it has loaded once. The app does not persist Spotify discoveries or API responses in browser storage; browsing your years, creating playlists, and managing shares still require a network connection and a valid Spotify session. A year already loaded in an open tab may remain visible in memory until that tab is closed or reloaded. Shared tapes require a connection but do not require viewers to sign in.
+After a tape loads, the app saves its song data in IndexedDB on that device. Previously downloaded private years reopen offline; public shared tapes are also available offline after they have been visited. The service worker caches only the identity-free app shell and static assets, never API responses. Browser storage is not encrypted and can be evicted by the browser. Logging out clears private tape copies; signing in to another Spotify account clears the prior account's private copies. If a shared link is revoked, its local copy is removed the next time the device reconnects and receives the not-found response. Revocation cannot be checked while offline.
 
 The server starts on `http://127.0.0.1:8080` by default. You can also pass a custom port; if you do, update the registered and configured redirect URI to match:
 
@@ -83,9 +97,9 @@ Shares store only the random share ID, a hashed owner reference, selected track 
 
 Local development uses `SHARE_DATA_DIR` (default `.data/shares`). Keep this directory private, persistent, and backed up; losing it loses the links. The file-backed store is intended for a single replica.
 
-Azure deployments use a private Blob Storage container instead of a file mount, which is unsupported in Container Apps Express. The templates configure `SHARE_BLOB_ENDPOINT`, `SHARE_BLOB_CONTAINER` (default `tapes`), and the app's user-assigned managed identity client ID in `AZURE_CLIENT_ID`. The identity receives **Storage Blob Data Contributor** on that container only; no storage key or SAS is needed. This runtime identity is distinct from the GitHub Actions service principal. Storage and transaction charges apply, and role assignments can take time to propagate after initial deployment.
+Azure deployments preserve the existing private Blob Storage account for shared tape selections and encrypted `function-state`. The user-assigned Functions identity receives **Storage Blob Data Contributor** only on the `tapes` and `function-state` containers. A separate storage account handles Functions host state, deployment packages, and the discovery queue, keeping those broader host permissions away from share data. No storage key or SAS is configured in the app. Storage and transaction charges apply, and role assignments can take time to propagate after initial deployment.
 
-Setting `SHARE_BLOB_ENDPOINT` selects Blob Storage; invalid configuration or storage failures are reported rather than silently falling back to local files. When it is unset, local file storage remains available without Azure credentials. Switching backends does not migrate existing records. Existing Azure file shares are not deleted by the incremental template deployment.
+Setting `SHARE_BLOB_ENDPOINT` selects Blob Storage; invalid configuration or storage failures are reported rather than silently falling back to local files. When it is unset, local file storage remains available without Azure credentials. Switching backends does not migrate existing records.
 
 Local links beginning with `127.0.0.1` or `localhost` only work on that computer. Use the deployed website for sharing with others. Spotify availability and app API access still apply; a link is not an offline export.
 
@@ -108,9 +122,9 @@ Make sure your `.env` file and token file are present before running the contain
 
 For persistent web shares in Docker, mount a volume and point `SHARE_DATA_DIR` at it, for example `-v yearly-tapes:/data/shared-tapes -e SHARE_DATA_DIR=/data/shared-tapes`. Do not rely on the container's writable layer for share storage.
 
-## Deploy to Azure Container Apps
+## Deploy to Azure Static Web Apps and Functions
 
-The repo includes Bicep infrastructure templates and a GitHub Actions workflow for automated deployment.
+The web UI is served by Azure Static Web Apps Standard. Its linked Azure Functions Go backend runs on Flex Consumption, queues long Spotify scans, and stores private state in Blob Storage. The GitHub Actions workflow deploys infrastructure, the Functions package, and the static site from `main`.
 
 ### Prerequisites
 
@@ -120,7 +134,7 @@ The repo includes Bicep infrastructure templates and a GitHub Actions workflow f
 
 ### GitHub repository configuration
 
-Add the following **secrets** in your repo settings under *Settings → Secrets and variables → Actions*:
+Add these **secrets** in your repo settings under *Settings → Secrets and variables → Actions*:
 
 | Secret | Description |
 |---|---|
@@ -129,7 +143,7 @@ Add the following **secrets** in your repo settings under *Settings → Secrets 
 | `AZURE_SUBSCRIPTION_ID` | Azure subscription ID |
 | `SPOTIFY_ID` | Spotify OAuth client ID |
 | `SPOTIFY_SECRET` | Spotify OAuth client secret |
-| `SPOTIFY_TOKEN` | Full JSON content of your OAuth token file (generated via `make token`) |
+| `SESSION_ENCRYPTION_KEY` | Base64-encoded 32-byte random key for encrypting server-side session and job records |
 
 Add the following **variable**:
 
@@ -139,17 +153,15 @@ Add the following **variable**:
 
 ### Deploy
 
-Push to `main` or trigger the workflow manually. The pipeline will:
+Push to `main` or trigger the workflow manually. Pull requests run tests and build checks but do not deploy; Static Web Apps preview environments cannot use the linked Functions backend.
 
-1. Deploy/update Azure infrastructure (ACR, Container App Environment, private Blob Storage, and container-scoped identity permissions)
-2. Build and push the Docker image to ACR
-3. Update the Container App with the new image
+The pipeline deploys the Standard Static Web App, Flex Consumption Go Functions app, private Blob containers, queue, and managed identity permissions. It then deploys the Functions package and retrieves the Static Web Apps deployment token through the authenticated Azure CLI session before publishing the static website.
 
-After the first successful deployment, the app URL is printed in the workflow output.
+After the first deployment, add `https://<static-web-app-hostname>/api/callback` to the Spotify application's Redirect URIs. The template configures that URI for the Functions app. For local runs, register and set `REDIRECT_URI=http://127.0.0.1:8080/callback` separately.
 
-### Manual infrastructure deployment
+The template reuses the existing private `tapes` storage account and container so existing share links remain available. It does not delete resources from the previous Container Apps deployment; verify the new site and OAuth flow before removing any old Container Apps resources.
 
-Deploy `infra/main.bicep` first with `appName`, then build and push the application image to its `acrLoginServer` output. Deploy `infra/app.bicep` with that `containerImage`, the Spotify credentials, and the infrastructure outputs `environmentId`, `identityId`, `identityClientId`, `acrLoginServer`, and `shareBlobEndpoint`. Both deployments must use the same resource group and `appName`; the GitHub Actions workflow shows the complete parameter wiring.
+The Functions app requires a base64-encoded 32-byte encryption key. Generate one with `openssl rand -base64 32` and store it as the `SESSION_ENCRYPTION_KEY` GitHub secret. Keep this key stable: replacing it invalidates encrypted sessions, jobs, and cached server-side discovery results.
 
 ## Contribute
 Feel free to open a PR or issue.

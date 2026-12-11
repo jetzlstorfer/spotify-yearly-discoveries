@@ -6,55 +6,38 @@ param appName string = 'spotify-yearly-discoveries'
 @description('Azure region for all resources')
 param location string = resourceGroup().location
 
-// ---------- Container Registry ----------
+@description('Azure region for the Static Web App resource')
+param staticWebAppLocation string = 'eastus2'
 
-var acrName = replace('acr${appName}', '-', '')
-var acrActualName = length(acrName) > 50 ? substring(acrName, 0, 50) : acrName
+@description('Spotify OAuth client ID')
+@secure()
+param spotifyId string
 
-resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
-  name: acrActualName
-  location: location
-  sku: {
-    name: 'Basic'
-  }
-  properties: {
-    adminUserEnabled: false
-  }
-}
+@description('Spotify OAuth client secret')
+@secure()
+param spotifySecret string
 
-// ---------- Log Analytics ----------
+@description('Base64-encoded AES-256 key used to encrypt server-side session and job state')
+@secure()
+@minLength(44)
+@maxLength(44)
+param sessionEncryptionKey string
 
-resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
-  name: '${appName}-logs'
-  location: location
-  properties: {
-    sku: {
-      name: 'PerGB2018'
-    }
-    retentionInDays: 30
-  }
-}
+@description('Only include loved/saved songs')
+param onlyLovedSongs bool = true
 
-// ---------- Container Apps Environment ----------
+var suffix = uniqueString(resourceGroup().id, appName)
+var storageName = take('tapes${suffix}', 24)
+var functionStorageName = take('func${suffix}', 24)
+var functionsAppName = take(replace('${appName}-${suffix}', '-', ''), 60)
+var staticWebAppName = take('${appName}-${suffix}', 60)
+var stateContainerName = 'function-state'
+var tapeContainerName = 'tapes'
+var queueName = 'discovery-jobs'
+var deploymentContainerName = 'function-deployments'
 
-resource containerAppEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
-  name: '${appName}-env'
-  location: location
-  properties: {
-    appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: {
-        customerId: logAnalytics.properties.customerId
-        sharedKey: logAnalytics.listKeys().primarySharedKey
-      }
-    }
-  }
-}
-
-// ---------- Durable shared tape selections ----------
-
-resource tapeStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: 'tapes${uniqueString(resourceGroup().id, appName)}'
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: storageName
   location: location
   kind: 'StorageV2'
   sku: {
@@ -64,62 +47,289 @@ resource tapeStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
     allowBlobPublicAccess: false
+    allowSharedKeyAccess: false
   }
 }
 
-resource tapeBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
-  parent: tapeStorage
+resource functionStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: functionStorageName
+  location: location
+  kind: 'StorageV2'
+  sku: {
+    name: 'Standard_LRS'
+  }
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+    allowBlobPublicAccess: false
+    allowSharedKeyAccess: false
+  }
+}
+
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: storage
   name: 'default'
 }
 
-resource tapeContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
-  parent: tapeBlobService
-  name: 'tapes'
+resource functionBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: functionStorage
+  name: 'default'
+}
+
+resource stateContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: stateContainerName
   properties: {
     publicAccess: 'None'
   }
 }
 
-// ---------- User-Assigned Managed Identity ----------
+resource tapeContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: tapeContainerName
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
+resource deploymentContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: functionBlobService
+  name: deploymentContainerName
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
+resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-05-01' = {
+  parent: functionStorage
+  name: 'default'
+}
+
+resource discoveryQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-05-01' = {
+  parent: queueService
+  name: queueName
+}
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: '${appName}-identity'
   location: location
 }
 
-resource tapeContributorRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(tapeContainer.id, identity.id, 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
+var blobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+var blobDataOwnerRoleId = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
+var queueDataContributorRoleId = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
+var tableDataContributorRoleId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
+
+resource stateBlobRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(stateContainer.id, identity.id, blobDataContributorRoleId)
+  scope: stateContainer
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', blobDataContributorRoleId)
+  }
+}
+
+resource tapeBlobRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(tapeContainer.id, identity.id, blobDataContributorRoleId)
   scope: tapeContainer
   properties: {
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId(
-      'Microsoft.Authorization/roleDefinitions',
-      'ba92f5b4-2d11-453d-a403-e96b0029c9fe' // Storage Blob Data Contributor
-    )
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', blobDataContributorRoleId)
   }
 }
 
-// ACR Pull role assignment so the Container App can pull images
-resource acrPullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(acr.id, identity.id, '7f951dda-4ed3-4680-a7ca-43fe172d538d')
-  scope: acr
+resource deploymentBlobRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(deploymentContainer.id, identity.id, blobDataContributorRoleId)
+  scope: deploymentContainer
   properties: {
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId(
-      'Microsoft.Authorization/roleDefinitions',
-      '7f951dda-4ed3-4680-a7ca-43fe172d538d' // AcrPull
-    )
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', blobDataContributorRoleId)
   }
 }
 
-// ---------- Outputs ----------
+resource hostBlobRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(functionStorage.id, identity.id, blobDataOwnerRoleId)
+  scope: functionStorage
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', blobDataOwnerRoleId)
+  }
+}
 
-output acrLoginServer string = acr.properties.loginServer
-output acrName string = acr.name
-output environmentId string = containerAppEnv.id
-output identityId string = identity.id
-output identityClientId string = identity.properties.clientId
-output shareBlobEndpoint string = tapeStorage.properties.primaryEndpoints.blob
-output AZURE_CONTAINER_REGISTRY_ENDPOINT string = acr.properties.loginServer
+resource hostQueueRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(functionStorage.id, identity.id, queueDataContributorRoleId)
+  scope: functionStorage
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', queueDataContributorRoleId)
+  }
+}
+
+resource hostTableRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(functionStorage.id, identity.id, tableDataContributorRoleId)
+  scope: functionStorage
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', tableDataContributorRoleId)
+  }
+}
+
+resource functionPlan 'Microsoft.Web/serverfarms@2024-04-01' = {
+  name: '${appName}-functions-flex'
+  location: location
+  kind: 'functionapp'
+  sku: {
+    name: 'FC1'
+    tier: 'FlexConsumption'
+  }
+  properties: {
+    reserved: true
+  }
+}
+
+resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
+  name: functionsAppName
+  location: location
+  kind: 'functionapp,linux'
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${identity.id}': {}
+    }
+  }
+  properties: {
+    serverFarmId: functionPlan.id
+    httpsOnly: true
+    functionAppConfig: {
+      deployment: {
+        storage: {
+          type: 'blobContainer'
+          value: '${functionStorage.properties.primaryEndpoints.blob}${deploymentContainerName}'
+          authentication: {
+            type: 'UserAssignedIdentity'
+            userAssignedIdentityResourceId: identity.id
+          }
+        }
+      }
+      scaleAndConcurrency: {
+        maximumInstanceCount: 100
+        instanceMemoryMB: 2048
+      }
+      runtime: {
+        name: 'go'
+        version: '1.0'
+      }
+    }
+    siteConfig: {
+      appSettings: [
+        {
+          name: 'FUNCTIONS_EXTENSION_VERSION'
+          value: '~4'
+        }
+        {
+          name: 'FUNCTIONS_WORKER_RUNTIME'
+          value: 'native'
+        }
+        {
+          name: 'AzureWebJobsStorage__accountName'
+          value: functionStorage.name
+        }
+        {
+          name: 'AzureWebJobsStorage__credential'
+          value: 'managedidentity'
+        }
+        {
+          name: 'AzureWebJobsStorage__clientId'
+          value: identity.properties.clientId
+        }
+        {
+          name: 'SPOTIFY_ID'
+          value: spotifyId
+        }
+        {
+          name: 'SPOTIFY_SECRET'
+          value: spotifySecret
+        }
+        {
+          name: 'REDIRECT_URI'
+          value: 'https://${staticWebApp.properties.defaultHostname}/api/callback'
+        }
+        {
+          name: 'ONLY_LOVED_SONGS'
+          value: string(onlyLovedSongs)
+        }
+        {
+          name: 'SHARE_BLOB_ENDPOINT'
+          value: storage.properties.primaryEndpoints.blob
+        }
+        {
+          name: 'SHARE_BLOB_CONTAINER'
+          value: tapeContainerName
+        }
+        {
+          name: 'FUNCTION_STATE_CONTAINER'
+          value: stateContainerName
+        }
+        {
+          name: 'DISCOVERY_QUEUE_NAME'
+          value: queueName
+        }
+        {
+          name: 'DISCOVERY_QUEUE_ENDPOINT'
+          value: functionStorage.properties.primaryEndpoints.queue
+        }
+        {
+          name: 'AZURE_CLIENT_ID'
+          value: identity.properties.clientId
+        }
+        {
+          name: 'SESSION_ENCRYPTION_KEY'
+          value: sessionEncryptionKey
+        }
+      ]
+    }
+  }
+  dependsOn: [
+    stateBlobRole
+    tapeBlobRole
+    deploymentBlobRole
+    hostBlobRole
+    hostQueueRole
+    hostTableRole
+    discoveryQueue
+  ]
+}
+
+resource staticWebApp 'Microsoft.Web/staticSites@2024-04-01' = {
+  name: staticWebAppName
+  location: staticWebAppLocation
+  sku: {
+    name: 'Standard'
+    tier: 'Standard'
+  }
+  properties: {}
+}
+
+resource linkedBackend 'Microsoft.Web/staticSites/linkedBackends@2024-04-01' = {
+  parent: staticWebApp
+  name: 'functions'
+  properties: {
+    backendResourceId: functionApp.id
+    region: location
+  }
+}
+
+output staticWebAppName string = staticWebApp.name
+output staticWebAppHostname string = staticWebApp.properties.defaultHostname
+output functionsAppName string = functionApp.name
+output functionsAppHostname string = functionApp.properties.defaultHostName
+output storageAccountName string = storage.name
+output shareBlobEndpoint string = storage.properties.primaryEndpoints.blob
+output functionsStorageAccountName string = functionStorage.name
+output functionsIdentityClientId string = identity.properties.clientId

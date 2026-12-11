@@ -58,11 +58,12 @@ function worker() {
   };
 }
 
-test('the worker never intercepts APIs, shared tapes, auth, writes, or external images', () => {
+test('the worker never intercepts APIs, auth, writes, or external images', () => {
   const sw = worker();
-  for (const path of ['/api/songs?year=2025', '/api/config', '/api/shares', '/api/shared-tapes/abc', '/t/abc', '/login', '/callback', '/logout', 'https://images.example/album.jpg']) {
+  for (const path of ['/api/songs?year=2025', '/api/config', '/api/shares', '/api/shared-tapes/abc', '/login', '/callback', '/logout', 'https://images.example/album.jpg']) {
     assert.equal(sw.request(path), undefined, path);
   }
+  assert.ok(sw.request('/t/abc'));
   assert.equal(sw.request('/api/playlists', 'POST', 'cors'), undefined);
   assert.equal(sw.request('/', 'POST'), undefined);
 });
@@ -92,6 +93,17 @@ test('offline navigation reopens only the cached shell', async () => {
   assert.equal(await result.text(), 'identity-free shell');
 });
 
+test('offline shared-tape navigation reopens the generic shell without caching tape data', async () => {
+  const sw = worker();
+  sw.context.fetch = async path => response('identity-free shell', 200, path);
+  await sw.lifecycle('install');
+  sw.context.fetch = async () => { throw new TypeError('Offline'); };
+  const result = await sw.request('/t/abc123');
+  assert.equal(await result.text(), 'identity-free shell');
+  const cache = [...sw.stores.values()][0];
+  assert.deepEqual([...cache.keys()].sort(), ['/', '/icon.svg', '/manifest.webmanifest']);
+});
+
 test('live auth redirects and failures are never masked by the cached shell', async () => {
   for (const status of [302, 401, 403, 503]) {
     const sw = worker();
@@ -106,10 +118,10 @@ test('live auth redirects and failures are never masked by the cached shell', as
   }
 });
 
-test('a missing offline shell explains that Spotify discoveries were not saved', async () => {
+test('a missing offline shell explains that only previously saved tapes are available', async () => {
   const sw = worker();
   const result = await sw.request('/');
-  assert.ok((await result.text()).includes('Spotify discoveries are not saved offline'));
+  assert.ok((await result.text()).includes('Only tapes previously saved on this device are available offline'));
 });
 
 test('activation removes only obsolete caches owned by this app', async () => {
@@ -121,12 +133,12 @@ test('activation removes only obsolete caches owned by this app', async () => {
   assert.equal(sw.stores.has('unrelated-app'), true);
 });
 
-test('blocked storage keeps the offline explanation and online assets usable', async () => {
+test('blocked shell storage keeps the offline explanation and online assets usable', async () => {
   const sw = worker();
   const warnings = [];
   sw.context.console = {warn:message => warnings.push(message)};
   sw.context.caches.open = async () => { throw new Error('Storage unavailable'); };
-  assert.ok((await (await sw.request('/')).text()).includes('Spotify discoveries are not saved offline'));
+  assert.ok((await (await sw.request('/')).text()).includes('Only tapes previously saved on this device are available offline'));
   sw.context.fetch = async () => response('live icon', 200, '/icon.svg');
   assert.equal(await (await sw.request('/icon.svg', 'GET', 'cors')).text(), 'live icon');
   assert.equal(warnings.length, 2);
