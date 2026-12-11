@@ -197,6 +197,7 @@ func newAuthenticator(r *http.Request) *spotifyauth.Authenticator {
 			spotifyauth.ScopePlaylistModifyPrivate,
 			spotifyauth.ScopePlaylistModifyPublic,
 			spotifyauth.ScopeUserLibraryRead,
+			spotifyauth.ScopeImageUpload,
 		),
 	)
 	return a
@@ -457,11 +458,15 @@ type createPlaylistRequest struct {
 	Year     int      `json:"year"`
 	Name     string   `json:"name"`
 	TrackIDs []string `json:"trackIds"`
+	// CoverImage is an optional base64-encoded JPEG of the tape, used as the playlist cover.
+	CoverImage string `json:"coverImage,omitempty"`
 }
 
 type createPlaylistResponse struct {
-	Name       string `json:"name"`
-	SpotifyURL string `json:"spotifyUrl"`
+	Name          string `json:"name"`
+	SpotifyURL    string `json:"spotifyUrl"`
+	CoverUploaded bool   `json:"coverUploaded"`
+	CoverWarning  string `json:"coverWarning,omitempty"`
 }
 
 func makePlaylistHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
@@ -490,6 +495,11 @@ func makePlaylistHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
 		input.Name = strings.TrimSpace(input.Name)
 		if input.Name == "" || len([]rune(input.Name)) > 100 {
 			writeAPIError(w, http.StatusBadRequest, "invalid_name", "Playlist names must be between 1 and 100 characters.", "Enter a shorter playlist name.")
+			return
+		}
+		cover, err := decodeCoverImage(input.CoverImage)
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_cover", "The tape cover image is not valid.", "Reload the page and try again.")
 			return
 		}
 
@@ -528,10 +538,17 @@ func makePlaylistHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
 			}
 		}
 
+		var coverWarning string
+		if cover != nil {
+			coverWarning = uploadPlaylistCover(ctx, client, playlist.ID, cover)
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(createPlaylistResponse{
-			Name:       playlist.Name,
-			SpotifyURL: playlist.ExternalURLs["spotify"],
+			Name:          playlist.Name,
+			SpotifyURL:    playlist.ExternalURLs["spotify"],
+			CoverUploaded: cover != nil && coverWarning == "",
+			CoverWarning:  coverWarning,
 		}); err != nil {
 			slog.Error("error encoding playlist response", "err", err)
 		}

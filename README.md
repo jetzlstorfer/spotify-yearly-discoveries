@@ -75,7 +75,7 @@ Launch an interactive web UI to browse your discoveries by release year. The UI 
 make serve
 ```
 
-Before running locally, copy `env` to `.env`, set `SPOTIFY_ID` and `SPOTIFY_SECRET`, then add `http://127.0.0.1:8080/callback` to your Spotify application's Redirect URIs. Set `REDIRECT_URI` to that same URL in `.env`. Playlist creation is private and uses the selected songs from the year currently shown.
+Before running locally, copy `env` to `.env`, set `SPOTIFY_ID` and `SPOTIFY_SECRET`, then add `http://127.0.0.1:8080/callback` to your Spotify application's Redirect URIs. Set `REDIRECT_URI` to that same URL in `.env`. Playlist creation is private and uses the selected songs from the year currently shown. The tape from the page (year, colors and total duration) is rendered in the browser and uploaded as the playlist's cover art. This needs the `ugc-image-upload` Spotify permission, so sessions started before it was added must log out and in again; without it the playlist is still created, just without the cover.
 
 After a tape loads, the app saves its song data in IndexedDB on that device. Previously downloaded private years reopen offline; public shared tapes are also available offline after they have been visited. The service worker caches only the identity-free app shell and static assets, never API responses. Browser storage is not encrypted and can be evicted by the browser. Logging out clears private tape copies; signing in to another Spotify account clears the prior account's private copies. If a shared link is revoked, its local copy is removed the next time the device reconnects and receives the not-found response. Revocation cannot be checked while offline.
 

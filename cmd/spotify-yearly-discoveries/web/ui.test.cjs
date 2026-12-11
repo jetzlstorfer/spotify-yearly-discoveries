@@ -121,6 +121,13 @@ function json(value, status = 200) {
   return new Response(JSON.stringify(value), {status, headers:{'Content-Type':'application/json'}});
 }
 
+function recordingContext(calls) {
+  return new Proxy({}, {
+    get: (target, name) => name in target ? target[name] : (...args) => calls.push([name, ...args]),
+    set: (target, name, value) => { target[name] = value; return true; }
+  });
+}
+
 test('song text is escaped in attributes and retains a safe Spotify link', () => {
   const ui = app();
   ui.context.track = song('1', '" onfocus="bad <tag> & \'');
@@ -304,6 +311,54 @@ test('partial Spotify writes offer the created playlist, not a duplicate-produci
   assert.equal(ui.element('openPlaylist').href, 'https://open.spotify.com/playlist/existing');
   assert.equal(ui.element('openPlaylist').hidden, false);
   assert.equal(ui.element('cancelRecord').disabled, false);
+});
+
+test('the tape cover is drawn from the cassette and sent with the playlist request', async () => {
+  const ui = app();
+  ui.state.endYear = 2026;
+  ui.state.year = 2025;
+  ui.state.songs = [song('1', 'Alpha', 125), song('2', 'Beta', 60)];
+  ui.state.selected = new Set(ui.state.songs.map(item => item.id));
+  ui.element('playlistName').value = 'Mix';
+
+  const drawn = [];
+  const ctx = recordingContext(drawn);
+  ui.context.document.createElement = tag => {
+    assert.equal(tag, 'canvas');
+    return {width:0, height:0, getContext:() => ctx, toDataURL:(type, quality) => `data:${type};base64,Q09WRVI=`};
+  };
+  let body;
+  ui.context.fetch = async (url, options) => {
+    body = JSON.parse(options.body);
+    return json({name:'Mix', spotifyUrl:'https://open.spotify.com/playlist/created', coverUploaded:true});
+  };
+  await ui.run('createPlaylist()');
+
+  assert.equal(body.coverImage, 'Q09WRVI=');
+  assert.equal(body.year, 2025);
+  const text = drawn.filter(call => call[0] === 'fillText').map(call => call[1]);
+  assert.ok(text.includes('2025') && text.includes('03:05'), text.join(','));
+  assert.ok(drawn.filter(call => call[0] === 'save').length === drawn.filter(call => call[0] === 'restore').length);
+  assert.ok(ui.element('dialogSummary').textContent.includes('cover art'));
+});
+
+test('playlist creation continues without cover art when the encoded tape is too large', async () => {
+  const ui = app();
+  ui.state.year = 2025;
+  ui.state.songs = [song('1', 'Alpha')];
+  ui.state.selected = new Set([ui.state.songs[0].id]);
+  ui.element('playlistName').value = 'Mix';
+  ui.context.document.createElement = () => ({getContext:() => recordingContext([]), toDataURL:() => `data:image/jpeg;base64,${'A'.repeat(256 * 1024 + 1)}`});
+  const bodies = [];
+  ui.context.fetch = async (url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return json({name:'Mix', spotifyUrl:'https://open.spotify.com/playlist/created', coverUploaded:false, coverWarning:'Log in again for cover art.'});
+  };
+  await ui.run('createPlaylist()');
+
+  assert.equal(bodies.length, 1);
+  assert.equal('coverImage' in bodies[0], false);
+  assert.ok(ui.element('dialogSummary').textContent.includes('Log in again for cover art.'));
 });
 
 test('a revoked shared tape stays in the public error flow rather than starting login', async () => {
