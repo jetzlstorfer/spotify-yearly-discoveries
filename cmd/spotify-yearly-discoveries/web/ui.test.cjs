@@ -142,12 +142,13 @@ test('song text is escaped in attributes and retains a safe Spotify link', () =>
 test('skipped songs remain selectable and numbering follows displayed order', () => {
   const ui = app();
   ui.state.songs = [song('1', 'Alpha'), song('2', 'Beta'), song('3', 'Gamma')];
-  ui.state.selected = new Set([ui.state.songs[0].id, ui.state.songs[1].id]);
+  ui.state.selected = new Set([ui.state.songs[0].id, ui.state.songs[2].id]);
   ui.run('renderTracklist()');
   const markup = ui.element('tracklist').innerHTML;
   assert.equal((markup.match(/data-track-id=/g) || []).length, 3);
   assert.equal((markup.match(/ checked /g) || []).length, 2);
-  assert.ok(markup.includes('Left off'));
+  assert.ok(markup.indexOf('Open Alpha') < markup.indexOf('Open Beta'));
+  assert.ok(markup.indexOf('Open Beta') < markup.indexOf('Open Gamma'));
   assert.deepEqual([...markup.matchAll(/class="number">(\d+)</g)].map(match => match[1]), ['01', '02', '03']);
   ui.state.selected.clear();
   ui.run('renderTracklist()');
@@ -156,12 +157,76 @@ test('skipped songs remain selectable and numbering follows displayed order', ()
   assert.equal(ui.element('shareButton').disabled, true);
 });
 
-test('splitting a tape never moves a later short song ahead of Side B', () => {
+test('a year with more than 100 songs renders one complete tracklist without duration limits', () => {
   const ui = app();
-  ui.context.tracks = [song('1', 'Long', 1740), song('2', 'Next', 180), song('3', 'Short', 30)];
-  const result = ui.run('splitSides(tracks)');
-  assert.deepEqual(Array.from(result.sideA, track => track.name), ['Long']);
-  assert.deepEqual(Array.from(result.sideB, track => track.name), ['Next', 'Short']);
+  ui.state.songs = Array.from({length:125}, (_, index) => song(String(index).padStart(3, '0'), `Song ${String(index + 1).padStart(3, '0')}`, 240));
+  ui.state.selected = new Set(ui.state.songs.map(track => track.id));
+  ui.run('renderTracklist()');
+  const markup = ui.element('tracklist').innerHTML;
+  assert.equal((markup.match(/class="number">/g) || []).length, 125);
+  assert.ok(markup.includes('Open Song 125'));
+  assert.ok(!markup.includes('Side A') && !markup.includes('Side B'));
+  assert.deepEqual([...markup.matchAll(/class="number">(\d+)</g)].map(match => Number(match[1])), Array.from({length:125}, (_, index) => index + 1));
+  assert.equal(ui.element('tapeSummary').textContent, '125 songs kept · 500:00 total');
+  assert.equal(ui.element('meterKept').style.width, '100%');
+  ui.state.selected = new Set(ui.state.songs.slice(0, 25).map(track => track.id));
+  ui.run('renderTracklist()');
+  assert.equal(ui.element('meterKept').style.width, '20%');
+});
+
+test('search filters song, artist and album without changing selection, totals or track numbers', () => {
+  const ui = app();
+  ui.state.songs = [song('1', 'Alpha'), song('2', 'Beta'), song('3', 'Gamma')];
+  ui.state.songs[1].artists = ['Unique artist'];
+  ui.state.songs[2].album = 'Unique album';
+  ui.state.selected = new Set(ui.state.songs.map(track => track.id));
+  for (const [query, expected, number] of [[' ALPHA ', 'Alpha', '01'], ['unique ARTIST', 'Beta', '02'], ['unique album', 'Gamma', '03']]) {
+    ui.element('trackSearch').value = query;
+    ui.run('renderTracklist()');
+    const markup = ui.element('tracklist').innerHTML;
+    assert.equal((markup.match(/data-track-id=/g) || []).length, 1);
+    assert.ok(markup.includes(`Open ${expected}`));
+    assert.ok(markup.includes(`class="number">${number}<`));
+    assert.equal(ui.element('searchCount').textContent, '1 of 3 songs shown');
+    assert.equal(ui.element('tapeSummary').textContent, '3 songs kept · 09:00 total');
+    assert.equal(ui.state.selected.size, 3);
+  }
+  ui.element('trackSearch').value = '<no match>';
+  ui.run('renderTracklist()');
+  assert.ok(ui.element('tracklist').innerHTML.includes('No matching songs'));
+  assert.equal(ui.element('searchCount').textContent, '0 of 3 songs shown');
+  assert.equal(ui.element('recordButton').disabled, false);
+  ui.element('trackSearch').value = '';
+  ui.run('renderTracklist()');
+  assert.equal((ui.element('tracklist').innerHTML.match(/data-track-id=/g) || []).length, 3);
+});
+
+test('shared tapes keep their published order in the continuous tracklist and search', () => {
+  const ui = app(`/t/${'a'.repeat(32)}`);
+  ui.state.songs = [song('1', 'Zulu'), song('2', 'Alpha')];
+  ui.state.selected = new Set(ui.state.songs.map(track => track.id));
+  ui.run('renderTracklist()');
+  const markup = ui.element('tracklist').innerHTML;
+  assert.ok(markup.indexOf('Open Zulu') < markup.indexOf('Open Alpha'));
+  assert.ok(!markup.includes('data-track-id='));
+  ui.element('trackSearch').value = 'Alpha';
+  ui.run('renderTracklist()');
+  assert.ok(ui.element('tracklist').innerHTML.includes('class="number">02<'));
+  assert.equal(ui.state.selected.size, 2);
+});
+
+test('an empty year clears the selection meter and hides browsing controls', () => {
+  const ui = app();
+  ui.state.songs = [song('1', 'Alpha')];
+  ui.state.selected = new Set([ui.state.songs[0].id]);
+  ui.run('renderTracklist()');
+  ui.state.songs = [];
+  ui.state.selected.clear();
+  ui.run('renderTracklist()');
+  assert.equal(ui.element('meterKept').style.width, '0%');
+  assert.equal(ui.element('searchTools').hidden, true);
+  assert.equal(ui.element('sortTools').hidden, true);
+  assert.ok(ui.element('tracklist').innerHTML.includes('Blank tape'));
 });
 
 test('overlapping year loads do not erase selections or apply an older response', async () => {
@@ -171,12 +236,14 @@ test('overlapping year loads do not erase selections or apply an older response'
   ui.state.year = 2026;
   ui.state.endYear = 2026;
   ui.state.songs = [song('1', 'Current')];
+  ui.element('trackSearch').value = 'Current';
   ui.state.selectionsByYear.set(2025, new Set([kept.id]));
   ui.context.fetch = url => new Promise(resolve => pending.set(url, resolve));
   const first = ui.run('loadYear(2025)');
   const second = ui.run('loadYear(2024)');
   pending.get('/api/songs?year=2024')(json([song('3', 'Earlier')]));
   await second;
+  assert.equal(ui.element('trackSearch').value, '');
   pending.get('/api/songs?year=2025')(json([kept]));
   await first;
   assert.equal(ui.state.year, 2024);
@@ -362,6 +429,7 @@ test('the tape cover is drawn from the cassette and sent with the playlist reque
   assert.equal(body.year, 2025);
   const text = drawn.filter(call => call[0] === 'fillText').map(call => call[1]);
   assert.ok(text.includes('2025') && text.includes('03:05'), text.join(','));
+  assert.ok(text.includes('THE COMPLETE YEAR') && text.includes('NO TIME LIMIT'));
   assert.ok(drawn.filter(call => call[0] === 'save').length === drawn.filter(call => call[0] === 'restore').length);
   assert.ok(ui.element('dialogSummary').textContent.includes('cover art'));
 });
