@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -147,6 +148,7 @@ func (s *functionStateStore) runDiscovery(ctx context.Context, jobID string, onl
 	year := strconv.Itoa(job.Year)
 	playlists := fetchPlaylistsForYear(ctx, client, year, user.ID, "")
 	tracks := getDiscoveredTracksWithDetails(ctx, client, playlists, year, onlyLoved)
+	slog.InfoContext(ctx, "discovery scan finished", "year", job.Year, "playlists", len(playlists), "tracks", len(tracks), "onlyLoved", onlyLoved)
 
 	if token, err := client.Token(); err == nil && token != nil {
 		session.Token = token
