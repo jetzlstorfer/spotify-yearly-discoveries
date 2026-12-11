@@ -70,14 +70,29 @@ func TestEnqueueDiscoveryBase64EncodesQueueMessage(t *testing.T) {
 	}
 }
 
-func TestLoadDiscoveriesIgnoresEmptyCachedTape(t *testing.T) {
+func TestLoadDiscoveriesOnlyServesMatchingNonEmptyTapes(t *testing.T) {
 	store := &functionStateStore{encryptionKey: bytes.Repeat([]byte{0x42}, 32), container: "function-state"}
-	cases := map[string][]TrackInfo{"empty": {}, "tracks": {{ID: "track-1", Name: "Song"}}}
-	for name, tracks := range cases {
-		t.Run(name, func(t *testing.T) {
-			plain, err := json.Marshal(map[string]any{
-				"userId": "user", "year": 2025, "tracks": tracks, "expiresAt": time.Now().Add(time.Hour),
-			})
+	song := []TrackInfo{{ID: "track-1", Name: "Song"}}
+	cases := []struct {
+		name      string
+		tracks    []TrackInfo
+		filter    *string
+		onlyLoved bool
+		wantHit   bool
+	}{
+		{"matching all-songs tape", song, ptr("all-songs"), false, true},
+		{"matching saved-only tape", song, ptr("saved-only"), true, true},
+		{"empty tape is rescanned", []TrackInfo{}, ptr("all-songs"), false, false},
+		{"saved-only tape is not served for all songs", song, ptr("saved-only"), false, false},
+		{"tape without a recorded filter is rescanned", song, nil, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			value := map[string]any{"userId": "user", "year": 2025, "tracks": tc.tracks, "expiresAt": time.Now().Add(time.Hour)}
+			if tc.filter != nil {
+				value["filter"] = *tc.filter
+			}
+			plain, err := json.Marshal(value)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,19 +110,21 @@ func TestLoadDiscoveriesIgnoresEmptyCachedTape(t *testing.T) {
 			}
 			store.blobs = blobs
 
-			got, err := store.loadDiscoveries(context.Background(), "user", 2025)
-			if len(tracks) == 0 {
-				if !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("loadDiscoveries(empty tape) = %v, %v; want os.ErrNotExist so the year is rescanned", got, err)
+			got, err := store.loadDiscoveries(context.Background(), "user", 2025, tc.onlyLoved)
+			if tc.wantHit {
+				if err != nil || len(got) != 1 {
+					t.Fatalf("loadDiscoveries = %v, %v; want the cached track", got, err)
 				}
 				return
 			}
-			if err != nil || len(got) != 1 {
-				t.Fatalf("loadDiscoveries(tape) = %v, %v; want the cached track", got, err)
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("loadDiscoveries = %v, %v; want os.ErrNotExist so the year is rescanned", got, err)
 			}
 		})
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
 
 func TestFunctionStateEncryptionRoundTrip(t *testing.T) {
 	store := &functionStateStore{encryptionKey: bytes.Repeat([]byte{0x42}, 32)}

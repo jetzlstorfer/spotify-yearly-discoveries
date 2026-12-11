@@ -159,6 +159,8 @@ The pipeline deploys the Standard Static Web App, Flex Consumption Go Functions 
 
 After the first deployment, add `https://<static-web-app-hostname>/api/callback` to the Spotify application's Redirect URIs. The template configures that URI for the Functions app. For local runs, register and set `REDIRECT_URI=http://127.0.0.1:8080/callback` separately.
 
+The deployed app includes songs that are not saved to your library by default (the `onlyLovedSongs` Bicep parameter is `false`). Set it to `true` to keep only songs you have saved (❤️); a scanned tape is cached for an hour per setting, so changing it takes effect on the next scan.
+
 The template reuses the existing private `tapes` storage account and container so existing share links remain available. The previous Container Apps deployment (container app, environment, container registry, and Log Analytics workspace) has been removed from the resource group; the template no longer creates or manages those resources.
 
 The Functions app requires a base64-encoded 32-byte encryption key. Generate one with `openssl rand -base64 32` and store it as the `SESSION_ENCRYPTION_KEY` GitHub secret. Keep this key stable: replacing it invalidates encrypted sessions, jobs, and cached server-side discovery results.

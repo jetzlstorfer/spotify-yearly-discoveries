@@ -73,13 +73,14 @@ func (s *functionStateStore) saveJob(ctx context.Context, job discoveryJob) erro
 	return s.putEncrypted(ctx, "jobs/"+job.ID+".bin", job)
 }
 
-func (s *functionStateStore) saveDiscoveries(ctx context.Context, userID string, year int, tracks []TrackInfo) error {
+func (s *functionStateStore) saveDiscoveries(ctx context.Context, userID string, year int, onlyLoved bool, tracks []TrackInfo) error {
 	value := struct {
 		UserID    string      `json:"userId"`
 		Year      int         `json:"year"`
+		Filter    string      `json:"filter"`
 		Tracks    []TrackInfo `json:"tracks"`
 		ExpiresAt time.Time   `json:"expiresAt"`
-	}{userID, year, tracks, time.Now().UTC().Add(time.Hour)}
+	}{userID, year, discoveryFilter(onlyLoved), tracks, time.Now().UTC().Add(time.Hour)}
 	return s.putEncrypted(ctx, discoveryStorageKey(userID, year), value)
 }
 
@@ -156,7 +157,7 @@ func (s *functionStateStore) runDiscovery(ctx context.Context, jobID string, onl
 			return fmt.Errorf("persist refreshed Spotify token: %w", err)
 		}
 	}
-	if err := s.saveDiscoveries(ctx, job.UserID, job.Year, tracks); err != nil {
+	if err := s.saveDiscoveries(ctx, job.UserID, job.Year, onlyLoved, tracks); err != nil {
 		return err
 	}
 	cache.set(job.UserID+":"+year, tracks, time.Hour)
