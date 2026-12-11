@@ -815,7 +815,7 @@ func makeSongsHandler(onlyLoved bool, cache *resultsCache) http.HandlerFunc {
 		}
 
 		cacheKey := currentUser.ID + ":" + yr
-		if cached, ok := cache.get(cacheKey); ok {
+		if cached, ok := cache.get(cacheKey); ok && len(cached) > 0 {
 			slog.Info("serving songs from cache", "user", currentUser.ID, "year", yr)
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(cached); err != nil {
@@ -880,6 +880,7 @@ func getDiscoveredTracksWithDetails(ctx context.Context, client *spotify.Client,
 	}
 
 	const batchSize = 50
+	var fromYear int
 
 	for _, playlist := range playlists {
 		var offset int
@@ -887,9 +888,10 @@ func getDiscoveredTracksWithDetails(ctx context.Context, client *spotify.Client,
 		for {
 			page, err := client.GetPlaylistItems(ctx, playlist.ID, spotify.Limit(pageLimit), spotify.Offset(offset))
 			if err != nil {
-				slog.Error("couldn't get tracks for playlist", "playlist", playlist.Name, "err", err)
+				slog.ErrorContext(ctx, "couldn't get tracks for playlist", "playlist", playlist.Name, "err", err)
 				break
 			}
+			slog.InfoContext(ctx, "read playlist page", "playlist", playlist.Name, "offset", offset, "items", len(page.Items), "total", page.Total)
 
 			var batch []pending
 
@@ -903,7 +905,7 @@ func getDiscoveredTracksWithDetails(ctx context.Context, client *spotify.Client,
 				}
 				isAdded, err := client.UserHasTracks(ctx, ids...)
 				if err != nil {
-					slog.Error("couldn't check library status", "err", err)
+					slog.ErrorContext(ctx, "couldn't check library status", "err", err)
 					for _, p := range batch {
 						if !seen[p.id] {
 							seen[p.id] = true
@@ -954,6 +956,7 @@ func getDiscoveredTracksWithDetails(ctx context.Context, client *spotify.Client,
 				}
 
 				batch = append(batch, pending{id: item.Track.Track.ID, info: info})
+				fromYear++
 				if len(batch) >= batchSize {
 					flush()
 				}
@@ -967,5 +970,6 @@ func getDiscoveredTracksWithDetails(ctx context.Context, client *spotify.Client,
 		}
 	}
 
+	slog.InfoContext(ctx, "scanned playlists for year", "year", yr, "playlists", len(playlists), "releasedInYear", fromYear, "kept", len(result), "onlyLoved", onlyLoved)
 	return result
 }

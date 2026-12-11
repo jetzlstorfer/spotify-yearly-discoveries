@@ -6,10 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
@@ -64,6 +67,45 @@ func TestEnqueueDiscoveryBase64EncodesQueueMessage(t *testing.T) {
 	var message discoveryJobMessage
 	if err := json.Unmarshal(decoded, &message); err != nil || message.JobID != job.ID {
 		t.Fatalf("decoded queue message = %q (%v), want job ID %q", decoded, err, job.ID)
+	}
+}
+
+func TestLoadDiscoveriesIgnoresEmptyCachedTape(t *testing.T) {
+	store := &functionStateStore{encryptionKey: bytes.Repeat([]byte{0x42}, 32), container: "function-state"}
+	cases := map[string][]TrackInfo{"empty": {}, "tracks": {{ID: "track-1", Name: "Song"}}}
+	for name, tracks := range cases {
+		t.Run(name, func(t *testing.T) {
+			plain, err := json.Marshal(map[string]any{
+				"userId": "user", "year": 2025, "tracks": tracks, "expiresAt": time.Now().Add(time.Hour),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealed, err := store.seal(plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blobs, err := azblob.NewClientWithNoCredential("https://state.blob.core.windows.net/", &azblob.ClientOptions{ClientOptions: azcore.ClientOptions{
+				Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(sealed)), Request: req}, nil
+				}),
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.blobs = blobs
+
+			got, err := store.loadDiscoveries(context.Background(), "user", 2025)
+			if len(tracks) == 0 {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("loadDiscoveries(empty tape) = %v, %v; want os.ErrNotExist so the year is rescanned", got, err)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 {
+				t.Fatalf("loadDiscoveries(tape) = %v, %v; want the cached track", got, err)
+			}
+		})
 	}
 }
 
