@@ -209,6 +209,30 @@ test('downloaded private tapes reopen from account-scoped storage while offline'
   assert.ok(returning.element('feedback').innerHTML.includes('saved copy'));
 });
 
+test('refreshing a saved tape keeps the songs that were added since it was saved', async () => {
+  const indexedDB = memoryIndexedDB();
+  const first = app('/', {indexedDB});
+  first.context.fetch = async url => {
+    if (url === '/api/config') return json({startYear:2025, endYear:2026});
+    if (url === '/api/me') return json({userId:'account-one'});
+    if (url === '/api/songs?year=2026') return json([song('1', 'Saved')]);
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  await first.run('start()');
+
+  const refreshed = [song('1', 'Saved'), song('2', 'Added'), song('3', 'Also added')];
+  const returning = app('/', {indexedDB});
+  returning.context.fetch = async url => {
+    if (url === '/api/config') return json({startYear:2025, endYear:2026});
+    if (url === '/api/me') return json({userId:'account-one'});
+    if (url === '/api/songs?year=2026') return json(refreshed);
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  await returning.run('start()');
+  assert.equal(returning.state.songs.length, 3);
+  assert.deepEqual(Array.from(returning.state.selected).sort(), refreshed.map(track => track.id).sort());
+});
+
 test('account changes clear previously cached private tapes', async () => {
   const indexedDB = memoryIndexedDB();
   const first = app('/', {indexedDB});
