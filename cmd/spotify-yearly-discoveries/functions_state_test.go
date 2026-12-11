@@ -2,8 +2,70 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/xml"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azqueue"
 )
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestEnqueueDiscoveryBase64EncodesQueueMessage(t *testing.T) {
+	var queued string
+	transport := transportFunc(func(req *http.Request) (*http.Response, error) {
+		respond := func(status int, body string) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+		}
+		if strings.Contains(req.URL.Path, "/messages") {
+			var message struct {
+				Text string `xml:"MessageText"`
+			}
+			if err := xml.NewDecoder(req.Body).Decode(&message); err != nil {
+				return nil, err
+			}
+			queued = message.Text
+			return respond(http.StatusCreated, `<?xml version="1.0" encoding="utf-8"?><QueueMessagesList><QueueMessage><MessageId>id</MessageId><InsertionTime>Mon, 02 Jan 2006 15:04:05 GMT</InsertionTime><ExpirationTime>Mon, 02 Jan 2006 15:04:05 GMT</ExpirationTime><PopReceipt>receipt</PopReceipt><TimeNextVisible>Mon, 02 Jan 2006 15:04:05 GMT</TimeNextVisible></QueueMessage></QueueMessagesList>`)
+		}
+		return respond(http.StatusCreated, "")
+	})
+	options := azcore.ClientOptions{Transport: transport}
+	blobs, err := azblob.NewClientWithNoCredential("https://state.blob.core.windows.net/", &azblob.ClientOptions{ClientOptions: options})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queues, err := azqueue.NewServiceClientWithNoCredential("https://state.queue.core.windows.net/", &azqueue.ClientOptions{ClientOptions: options})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &functionStateStore{
+		blobs: blobs, queue: queues.NewQueueClient("discovery-jobs"), container: "function-state",
+		encryptionKey: bytes.Repeat([]byte{0x42}, 32),
+	}
+
+	job, err := store.enqueueDiscovery(context.Background(), "user", "session", 2025)
+	if err != nil {
+		t.Fatalf("enqueue discovery job: %v", err)
+	}
+
+	decoded, err := base64.StdEncoding.DecodeString(queued)
+	if err != nil {
+		t.Fatalf("queue message %q is not base64, so Functions would poison it: %v", queued, err)
+	}
+	var message discoveryJobMessage
+	if err := json.Unmarshal(decoded, &message); err != nil || message.JobID != job.ID {
+		t.Fatalf("decoded queue message = %q (%v), want job ID %q", decoded, err, job.ID)
+	}
+}
 
 func TestFunctionStateEncryptionRoundTrip(t *testing.T) {
 	store := &functionStateStore{encryptionKey: bytes.Repeat([]byte{0x42}, 32)}
