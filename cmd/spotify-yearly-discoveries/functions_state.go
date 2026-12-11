@@ -226,6 +226,11 @@ func (s *functionStateStore) loadDiscoveries(ctx context.Context, userID string,
 	if value.UserID != userID || value.Year != year || value.Tracks == nil {
 		return nil, errors.New("cached discovery result is invalid")
 	}
+	// An empty tape is never served from the cache, so a failed or partial scan
+	// cannot keep the user on a blank tape for the cache lifetime.
+	if len(value.Tracks) == 0 {
+		return nil, os.ErrNotExist
+	}
 	return value.Tracks, nil
 }
 

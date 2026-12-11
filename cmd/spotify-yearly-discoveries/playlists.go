@@ -15,15 +15,21 @@ import (
 func fetchPlaylistsForYear(ctx context.Context, client *spotify.Client, yr, userID, excludeID string) []spotify.SimplePlaylist {
 	var result []spotify.SimplePlaylist
 	const limit = 50
+	var total, nameMatches int
 
 	for offset := 0; ; offset += limit {
 		page, err := client.CurrentUsersPlaylists(ctx, spotify.Limit(limit), spotify.Offset(offset))
 		if err != nil {
-			slog.Error("couldn't get playlists", "err", err)
+			slog.ErrorContext(ctx, "couldn't get playlists", "err", err)
 			break
 		}
 		for _, pl := range page.Playlists {
-			if strings.Contains(pl.Name, yr) && pl.Owner.ID == userID && string(pl.ID) != excludeID {
+			total++
+			if !strings.Contains(pl.Name, yr) {
+				continue
+			}
+			nameMatches++
+			if pl.Owner.ID == userID && string(pl.ID) != excludeID {
 				result = append(result, pl)
 			}
 		}
@@ -31,5 +37,6 @@ func fetchPlaylistsForYear(ctx context.Context, client *spotify.Client, yr, user
 			break
 		}
 	}
+	slog.InfoContext(ctx, "listed playlists for year", "year", yr, "playlists", total, "nameMatches", nameMatches, "ownedMatches", len(result))
 	return result
 }
