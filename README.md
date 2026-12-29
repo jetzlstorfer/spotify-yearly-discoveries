@@ -124,15 +124,17 @@ Make sure your `.env` file and token file are present before running the contain
 
 For persistent web shares in Docker, mount a volume and point `SHARE_DATA_DIR` at it, for example `-v yearly-tapes:/data/shared-tapes -e SHARE_DATA_DIR=/data/shared-tapes`. Do not rely on the container's writable layer for share storage.
 
-## Deploy to Azure Static Web Apps and Functions
+## Deploy to Azure Functions Flex Consumption
 
-The web UI is served by Azure Static Web Apps Standard. Its linked Azure Functions Go backend runs on Flex Consumption, queues long Spotify scans, and stores private state in Blob Storage. The GitHub Actions workflow deploys infrastructure, the Functions package, and the static site from `main`.
+One Go deployment serves the embedded site and `/api/*` on one HTTPS origin. `webApi` receives the original path with no host prefix. `discoveryWorker` processes `discovery-jobs`; `cleanupState` runs at 03:00 UTC. The Flex plan has no always-ready instances. Static requests can now incur Functions execution and egress charges, but do not load or refresh encrypted sessions.
+
+The previous Static Web Apps (SWA) site rewrote `/faq` to `/faq.html` and used an index fallback. Go serves `/`, `/index.html`, both FAQ paths, and `/t/{id}` explicitly; missing assets and unknown APIs return 404. HTML and the root-scoped `/sw.js` use `no-store`, the stable CSS URL requires revalidation, and session responses are private. No shell references the old immutable stylesheet; use a new versioned URL before reintroducing it on an existing origin.
 
 ### Prerequisites
 
 1. An Azure subscription
 2. A resource group (e.g. `rg-spotify-yearly-discoveries`)
-3. An Azure AD app registration with federated credentials for GitHub Actions OIDC — the service principal needs **Contributor** + **User Access Administrator** roles on the resource group
+3. A protected GitHub `production` environment with required reviewers and a `main` branch restriction. Configure the Azure OIDC federated credential for the `repo:<owner>/<repo>:environment:production` subject. The deployment principal needs **Contributor** and **User Access Administrator** on the resource group.
 
 ### GitHub repository configuration
 
@@ -147,25 +149,59 @@ Add these **secrets** in your repo settings under *Settings → Secrets and vari
 | `SPOTIFY_SECRET` | Spotify OAuth client secret |
 | `SESSION_ENCRYPTION_KEY` | Base64-encoded 32-byte random key for encrypting server-side session and job records |
 
-Add the following **variable**:
+Add the following **variables**:
 
 | Variable | Description |
 |---|---|
 | `AZURE_RESOURCE_GROUP` | Name of the resource group to deploy into |
+| `CANONICAL_HOSTNAME` | Owner-approved lowercase DNS name only, without a scheme, port, path or trailing slash |
 
-### Deploy
+### Build and rehearse without production access
 
-Push to `main` or trigger the workflow manually. Pull requests run tests and build checks but do not deploy; Static Web Apps preview environments cannot use the linked Functions backend.
+Pull requests and pushes only validate and package. CI runs the Go, tagged Functions, UI, worker and legacy-link tests, checks both Bicep files and builds the CLI. It starts the exact Linux ZIP under Core Tools with isolated Azurite, dummy credentials and non-routable application storage endpoints. The native check covers trigger indexing, public routes, headers, redirects, bad state and unauthorized writes. The tagged Go tests use fake Spotify, queue and Blob transports for the signed-in flow across fresh muxes and caches.
 
-The pipeline deploys the Standard Static Web App, Flex Consumption Go Functions app, private Blob containers, queue, and managed identity permissions. It then deploys the Functions package and retrieves the Static Web Apps deployment token through the authenticated Azure CLI session before publishing the static website.
+To run the host check in the Linux dev container with ports 7071 and 10000–10002 free:
 
-After the first deployment, add `https://<static-web-app-hostname>/api/callback` to the Spotify application's Redirect URIs. The template configures that URI for the Functions app. For local runs, register and set `REDIRECT_URI=http://127.0.0.1:8080/callback` separately.
+```bash
+package=$(mktemp -d)
+CGO_ENABLED=0 go build -tags azurefunctions -o "$package/app" ./cmd/spotify-yearly-discoveries
+cp functions/host.json "$package/"
+(cd "$package" && zip -q site.zip host.json app)
+bash functions/smoke.sh "$package/site.zip"
+```
+
+This builds for the local Linux architecture. CI targets Linux amd64. The ZIP contains only `app` and `host.json` at its root. The smoke test links `bin/app` to the extracted binary for Core Tools and never rebuilds it. For an approved cloud rehearsal, use a temporary app with separate identities, keys, storage, queue and Spotify registration. Never point a rehearsal worker or cleanup timer at production.
+
+### Migration gates and deployment
+
+**Merging does not deploy, unlink the old site or stop its Standard charges.** Require separate owner approval for infrastructure, access changes, cutover and retirement. Keep live values, links, deployment records and billing evidence private.
+
+1. Privately inventory the current SWA site and backend link, Function App authentication providers and allowed callers, access restrictions, OAuth callbacks, app settings, identity and RBAC scopes, storage, queue, deployment packages and DNS. Save the last known-good ZIP, frontend, `staticwebapp.config.json`, Bicep and workflow from the deployed revision. Rehearse rollback first.
+2. Agree on a stable hostname, preferably a controlled custom domain. Prepare domain verification records, direct DNS to the Function App and a valid certificate (managed where supported). The template requires HTTPS and TLS 1.2; it does **not** bind a domain or issue a certificate. Register `https://<CANONICAL_HOSTNAME>/api/callback` with the correct Spotify app alongside the old URI **before** switching. Keep local `/callback` and other apps' registrations separate.
+3. Decide how to handle old links and installed apps **before** releasing the old hostname (below). With approval, run `az deployment group what-if --resource-group "$AZURE_RESOURCE_GROUP" --parameters infra/main.bicepparam` privately with the existing settings supplied via environment. Stop on replacement of the app, plan, identity, storage or queue, changed data access, or unexpected access changes. Keep the same resource group, `appName`, key, container names and data formats. No data migration is needed.
+4. Coordinate unlinking and platform authentication with the owner. A linked backend requires Standard; do not downgrade while linked. Review SWA-managed App Service authentication before unlinking. Verify that direct anonymous HTTP requests reach Go without a login loop and unauthorized private operations still fail. Do not blindly disable authentication. The template enables public networking but does not change authentication providers or unlink SWA.
+5. During the approved window, run **Build and deploy Go Functions** on `main` with **deploy** selected and approve the protected environment. It applies the incremental template, sets `REDIRECT_URI` from the approved hostname and promotes the checksum-verified ZIP from that run through OIDC. Switch DNS as planned. Do not run a second production worker or timer.
+6. Verify the canonical and old URLs, cookies, sign-in and callback, `/api/me`, a queued discovery and owner-only polling after a cold start, explicit private playlist creation, anonymous tape reading, revocation, logout, expired state and cross-account denial. Check fresh and previously installed PWAs online and offline. Verify all three triggers and the next 03:00 UTC cleanup. Monitor failed jobs, redirects, auth errors and cold starts.
+
+### Old links and installed apps
+
+A provider-owned SWA hostname cannot be repointed in personal DNS. Rehearse the **optional** static bridge on a disposable unlinked Free site first. With `CANONICAL_HOSTNAME` set, run `node legacy/build-bridge.cjs <new-output-directory>`. Deploy **only** that directory as static content, separately from the Functions workflow. After explicit approval, verify the existing hostname survives unlinking and conversion to Free before using it for the bridge. Test `/`, `/faq`, `/faq.html`, `/index.html` and an existing `/t/{id}`. Only public paths are copied; no callbacks, queries, fragments, credentials or referrers are forwarded. If the hostname cannot be retained, agree a fallback and notify users before releasing it. The same tape paths work on the new hostname.
+
+Cookies, workers and IndexedDB do not move between origins. Before switching, open saved tapes on the old device and record any selections you need; do not clear site data first. Visit the new address online, sign in again, reload private years and reopen shared links to save them there. Install the new PWA and verify offline launch before removing the previous shortcut. The bridge's `/sw.js` unregisters the old worker and clears only its shell caches, not IndexedDB.
+
+### Rollback and retirement
+
+On login, sharing, queue or authorization regressions, pause cutover. Restore the previous package and `REDIRECT_URI` on the **same** Function App. Restore the original site to Standard if needed, reapply the saved linked-backend declaration, restore the captured platform authentication and caller restrictions, republish the previous frontend and routing configuration, and revert DNS as applicable. Verify the old login and a queued scan. Keep both callbacks until stable; never restore old user data over current records.
+
+After the agreed rollback window and separate cleanup approval, explicitly retire the paid site or verify it is **Free and unlinked**. Incremental deployment does not delete omitted resources. Remove obsolete grants, callbacks and configuration only then. Confirm zero always-ready instances and no Standard meter. Compare private 7- and 30-day costs at comparable traffic, including requests, storage, logs and egress.
+
+### Persistent settings
 
 The deployed app includes songs that are not saved to your library by default (the `onlyLovedSongs` Bicep parameter is `false`). Set it to `true` to keep only songs you have saved (❤️); a scanned tape is cached for an hour per setting, so changing it takes effect on the next scan.
 
-The template reuses the existing private `tapes` storage account and container so existing share links remain available. The previous Container Apps deployment (container app, environment, container registry, and Log Analytics workspace) has been removed from the resource group; the template no longer creates or manages those resources.
+The template reuses the existing private `tapes` storage account and container, preserving tape IDs independently of the hostname.
 
-The Functions app requires a base64-encoded 32-byte encryption key. Generate one with `openssl rand -base64 32` and store it as the `SESSION_ENCRYPTION_KEY` GitHub secret. Keep this key stable: replacing it invalidates encrypted sessions, jobs, and cached server-side discovery results.
+Keep `SESSION_ENCRYPTION_KEY` unchanged: replacing it invalidates encrypted sessions, jobs, and cached server-side discovery results. For a **new, isolated** installation only, generate a base64-encoded 32-byte key with `openssl rand -base64 32` and store it as the `SESSION_ENCRYPTION_KEY` GitHub secret.
 
 ## Contribute
 Feel free to open a PR or issue.

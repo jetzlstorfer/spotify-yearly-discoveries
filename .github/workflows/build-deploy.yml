@@ -1,10 +1,15 @@
-name: Build and Deploy Static Web Apps
+name: Build and deploy Go Functions
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Deploy to production after approved what-if, TLS, OAuth and access review'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,41 +38,78 @@ jobs:
         run: go test ./...
 
       - name: Test Azure Functions build and handlers
-        run: |
-          go test -tags azurefunctions ./cmd/spotify-yearly-discoveries
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags azurefunctions -o /tmp/spotify-yearly-discoveries-functions ./cmd/spotify-yearly-discoveries
+        run: go test -tags azurefunctions ./cmd/spotify-yearly-discoveries
 
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version: '24'
 
-      - name: Test mixtape interactions and offline shell
-        run: node --test cmd/spotify-yearly-discoveries/web/*.test.cjs
+      - name: Test mixtape interactions, offline shell and legacy links
+        run: node --test cmd/spotify-yearly-discoveries/web/*.test.cjs legacy/bridge.test.cjs
 
       - name: Validate infrastructure
-        run: az bicep build --file infra/main.bicep --stdout > /dev/null
+        env:
+          CANONICAL_HOSTNAME: mixtape.example
+          SPOTIFY_ID: fixture
+          SPOTIFY_SECRET: fixture
+        run: |
+          az bicep build --file infra/main.bicep --stdout > /dev/null
+          SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)" az bicep build-params --file infra/main.bicepparam --stdout > /dev/null
 
       - name: Build batch binary
         run: go build -o /tmp/spotify-yearly-discoveries ./cmd/spotify-yearly-discoveries
 
+      - name: Package Linux Functions app
+        run: |
+          mkdir function-package
+          cp functions/host.json function-package/
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags azurefunctions -o function-package/app ./cmd/spotify-yearly-discoveries
+          (cd function-package && zip -q ../function-package.zip host.json app)
+          sha256sum function-package.zip > function-package.sha256
+
+      - name: Smoke-test the deployment ZIP with Core Tools and Azurite
+        run: |
+          curl -fsSL --retry 3 https://github.com/Azure/azure-functions-core-tools/releases/download/4.17.0/Azure.Functions.Cli.linux-x64.4.17.0.zip -o "$RUNNER_TEMP/func.zip"
+          echo "39a83314502804bcfb70b5a9f280ae9a1afe7fe6a6c33386a05087a2c424ecd3  $RUNNER_TEMP/func.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/func.zip" -d "$RUNNER_TEMP/func"
+          chmod +x "$RUNNER_TEMP/func/func"
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund azurite@3.38.0
+          export PATH="$RUNNER_TEMP/func:$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          bash functions/smoke.sh function-package.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: functions
+          path: |
+            function-package.zip
+            function-package.sha256
+          if-no-files-found: error
+
   deploy:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy
+    environment: production
+    concurrency: production
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       contents: read
     env:
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      CANONICAL_HOSTNAME: ${{ vars.CANONICAL_HOSTNAME }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
+      - uses: actions/download-artifact@v8
         with:
-          go-version-file: go.mod
+          name: functions
+
+      - name: Verify package and approved hostname
+        run: |
+          sha256sum -c function-package.sha256
+          [[ "$CANONICAL_HOSTNAME" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]
 
       - name: Log in to Azure
         uses: azure/login@v3
@@ -76,58 +118,19 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Provision Static Web Apps and Functions
-        uses: azure/arm-deploy@v2
-        id: infra
-        with:
-          subscriptionId: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          resourceGroupName: ${{ env.RESOURCE_GROUP }}
-          template: ./infra/main.bicep
-          parameters: >-
-            appName=spotify-yearly-discoveries
-            spotifyId=${{ secrets.SPOTIFY_ID }}
-            spotifySecret=${{ secrets.SPOTIFY_SECRET }}
-            sessionEncryptionKey=${{ secrets.SESSION_ENCRYPTION_KEY }}
-          failOnStdErr: false
-
-      - name: Package Go Functions app
+      - name: Apply reviewed Flex infrastructure and promote the tested package
+        env:
+          SPOTIFY_ID: ${{ secrets.SPOTIFY_ID }}
+          SPOTIFY_SECRET: ${{ secrets.SPOTIFY_SECRET }}
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
         run: |
-          mkdir -p function-package
-          cp functions/host.json function-package/host.json
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -tags azurefunctions -o function-package/app ./cmd/spotify-yearly-discoveries
-          chmod +x function-package/app
-          (cd function-package && zip -q -r ../function-package.zip .)
-
-      - name: Deploy Go Functions app
-        run: |
+          : "${SPOTIFY_ID:?}" "${SPOTIFY_SECRET:?}" "${SESSION_ENCRYPTION_KEY:?}"
+          app="$(az deployment group create --mode Incremental \
+            --resource-group "$RESOURCE_GROUP" --parameters infra/main.bicepparam \
+            --query properties.outputs.functionsAppName.value -o tsv)"
+          test -n "$app"
           az functionapp deployment source config-zip \
             --resource-group "$RESOURCE_GROUP" \
-            --name "${{ steps.infra.outputs.functionsAppName }}" \
+            --name "$app" \
             --src function-package.zip \
-            --build-remote false
-
-      - name: Get Static Web Apps deployment token
-        id: swa
-        run: |
-          token="$(az staticwebapp secrets list \
-            --resource-group "$RESOURCE_GROUP" \
-            --name "${{ steps.infra.outputs.staticWebAppName }}" \
-            --query properties.apiKey --output tsv)"
-          test -n "$token"
-          echo "::add-mask::$token"
-          echo "token=$token" >> "$GITHUB_OUTPUT"
-
-      - name: Deploy Static Web App
-        uses: Azure/static-web-apps-deploy@v1
-        with:
-          azure_static_web_apps_api_token: ${{ steps.swa.outputs.token }}
-          action: upload
-          app_location: cmd/spotify-yearly-discoveries/web
-          api_location: ''
-          output_location: ''
-          skip_app_build: true
-
-      - name: Show application URLs
-        run: |
-          echo "Static Web App: https://${{ steps.infra.outputs.staticWebAppHostname }}"
-          echo "Functions backend: https://${{ steps.infra.outputs.functionsAppHostname }}"
+            --build-remote false --output none

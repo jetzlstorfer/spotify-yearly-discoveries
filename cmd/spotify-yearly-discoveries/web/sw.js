@@ -1,21 +1,27 @@
-const CACHE_NAME = 'yearly-discoveries-shell-v2';
+const CACHE_NAME = 'yearly-discoveries-shell-v3';
 const SHELL_URL = '/';
 const STATIC_ASSETS = ['/manifest.webmanifest', '/icon.svg'];
+
+function cacheable(response, path) {
+  return response.ok && !response.redirected && response.type === 'basic' &&
+    response.url === self.location.origin + path &&
+    !/\bprivate\b/i.test(response.headers.get('Cache-Control') || '');
+}
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
     for (const url of STATIC_ASSETS) {
-      const response = await fetch(url, {credentials: 'same-origin'});
-      if (!response.ok || response.type !== 'basic') {
+      const response = await fetch(url, {credentials: 'omit', cache: 'reload'});
+      if (!cacheable(response, url)) {
         throw new Error(`Could not cache app shell asset: ${url}`);
       }
       await cache.put(url, response);
     }
 
-    const shell = await fetch(SHELL_URL, {credentials: 'same-origin'});
-    if (!shell.ok || shell.redirected || new URL(shell.url).origin !== self.location.origin) {
-      throw new Error('Could not cache the authenticated app shell.');
+    const shell = await fetch(SHELL_URL, {credentials: 'omit', cache: 'reload'});
+    if (!cacheable(shell, SHELL_URL)) {
+      throw new Error('Could not cache the public app shell.');
     }
     await cache.put(SHELL_URL, shell);
     await self.skipWaiting();
@@ -56,7 +62,7 @@ self.addEventListener('fetch', event => {
           {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'}}
         );
       }
-      if (response.ok && !response.redirected && new URL(response.url).origin === self.location.origin) {
+      if (url.pathname === SHELL_URL && !url.search && cacheable(response, SHELL_URL)) {
         try {
           const cache = await caches.open(CACHE_NAME);
           await cache.put(SHELL_URL, response.clone());

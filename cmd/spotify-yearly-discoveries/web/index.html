@@ -1802,7 +1802,7 @@ FORM: Mixtape; selected from the user's approved options. -->
   updateConnectivity();
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(error => {
+    navigator.serviceWorker.register('/sw.js', {updateViaCache: 'none'}).catch(error => {
       console.error('offline app shell registration failed', error);
       setFeedback('Could not prepare the offline app shell. Online use is still available.', true);
     });
