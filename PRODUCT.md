@@ -27,7 +27,7 @@ The product organizes a listener's own playlist discoveries by the songs' actual
 - The CLI batch mode writes discoveries to its configured target playlist.
 - Sharing publishes the currently kept songs as a read-only website tape without creating a Spotify playlist. Anyone with the unlisted link can view it without signing in.
 - Shared selections are fixed when published and persist until owner revocation. Only selection IDs and ownership records are stored durably; Spotify metadata is refreshed for each visit.
-- The worker caches only the identity-free shell and public assets. Downloaded years and visited shared tapes reopen from device storage; new scans, writes and revocation checks require a connection. After a hostname change, sign in and save tapes again on the new origin.
+- The worker caches only the identity-free shell and public assets. Downloaded years and visited shared tapes reopen from device storage; new scans, writes and revocation checks require a connection.
 
 ## Evidence on Hand
 
