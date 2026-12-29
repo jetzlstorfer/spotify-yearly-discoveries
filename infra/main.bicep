@@ -6,8 +6,9 @@ param appName string = 'spotify-yearly-discoveries'
 @description('Azure region for all resources')
 param location string = resourceGroup().location
 
-@description('Azure region for the Static Web App resource')
-param staticWebAppLocation string = 'eastus2'
+@description('Approved public DNS hostname, without scheme, path or trailing slash. Bind and verify TLS before cutover.')
+@minLength(1)
+param canonicalHostname string
 
 @description('Spotify OAuth client ID')
 @secure()
@@ -30,7 +31,6 @@ var suffix = uniqueString(resourceGroup().id, appName)
 var storageName = take('tapes${suffix}', 24)
 var functionStorageName = take('func${suffix}', 24)
 var functionsAppName = take(replace('${appName}-${suffix}', '-', ''), 60)
-var staticWebAppName = take('${appName}-${suffix}', 60)
 var stateContainerName = 'function-state'
 var tapeContainerName = 'tapes'
 var queueName = 'discovery-jobs'
@@ -227,6 +227,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
   properties: {
     serverFarmId: functionPlan.id
     httpsOnly: true
+    publicNetworkAccess: 'Enabled'
     functionAppConfig: {
       deployment: {
         storage: {
@@ -239,6 +240,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         }
       }
       scaleAndConcurrency: {
+        alwaysReady: []
         maximumInstanceCount: 100
         instanceMemoryMB: 2048
       }
@@ -248,6 +250,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
       }
     }
     siteConfig: {
+      minTlsVersion: '1.2'
       appSettings: [
         {
           name: 'FUNCTIONS_EXTENSION_VERSION'
@@ -279,7 +282,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         }
         {
           name: 'REDIRECT_URI'
-          value: 'https://${staticWebApp.properties.defaultHostname}/api/callback'
+          value: 'https://${canonicalHostname}/api/callback'
         }
         {
           name: 'ONLY_LOVED_SONGS'
@@ -327,27 +330,6 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
   ]
 }
 
-resource staticWebApp 'Microsoft.Web/staticSites@2024-04-01' = {
-  name: staticWebAppName
-  location: staticWebAppLocation
-  sku: {
-    name: 'Standard'
-    tier: 'Standard'
-  }
-  properties: {}
-}
-
-resource linkedBackend 'Microsoft.Web/staticSites/linkedBackends@2024-04-01' = {
-  parent: staticWebApp
-  name: 'functions'
-  properties: {
-    backendResourceId: functionApp.id
-    region: location
-  }
-}
-
-output staticWebAppName string = staticWebApp.name
-output staticWebAppHostname string = staticWebApp.properties.defaultHostname
 output functionsAppName string = functionApp.name
 output functionsAppHostname string = functionApp.properties.defaultHostName
 output storageAccountName string = storage.name

@@ -112,7 +112,7 @@ func TestPWAAssetRoutes(t *testing.T) {
 		contentType string
 		contains    string
 	}{
-		{path: "/sw.js", contentType: "application/javascript; charset=utf-8", contains: "yearly-discoveries-shell-v2"},
+		{path: "/sw.js", contentType: "application/javascript; charset=utf-8", contains: "yearly-discoveries-shell-"},
 		{path: "/manifest.webmanifest", contentType: "application/manifest+json; charset=utf-8", contains: "Yearly Discoveries Mixtape"},
 		{path: "/icon.svg", contentType: "image/svg+xml; charset=utf-8", contains: "<svg"},
 	}

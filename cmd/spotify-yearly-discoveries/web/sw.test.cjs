@@ -60,7 +60,7 @@ function worker() {
 
 test('the worker never intercepts APIs, auth, writes, or external images', () => {
   const sw = worker();
-  for (const path of ['/api/songs?year=2025', '/api/config', '/api/shares', '/api/shared-tapes/abc', '/login', '/callback', '/logout', 'https://images.example/album.jpg']) {
+  for (const path of ['/api/songs?year=2025', '/api/config', '/api/shares', '/api/shared-tapes/abc', '/login', '/callback', '/api/callback?code=one&state=two', '/logout', 'https://images.example/album.jpg']) {
     assert.equal(sw.request(path), undefined, path);
   }
   assert.ok(sw.request('/t/abc'));
@@ -124,13 +124,28 @@ test('a missing offline shell explains that only previously saved tapes are avai
   assert.ok((await result.text()).includes('Only tapes previously saved on this device are available offline'));
 });
 
-test('activation removes only obsolete caches owned by this app', async () => {
+test('an installed v2 shell upgrades without retaining private or tape responses', async () => {
   const sw = worker();
-  sw.stores.set('yearly-discoveries-shell-old', new Map());
+  sw.stores.set('yearly-discoveries-shell-v2', new Map([['/', response('old')]]));
   sw.stores.set('unrelated-app', new Map());
+  sw.context.fetch = async (path, options) => {
+    assert.equal(options.credentials, 'omit');
+    return response('new', 200, path);
+  };
+  await sw.lifecycle('install');
   await sw.lifecycle('activate');
-  assert.equal(sw.stores.has('yearly-discoveries-shell-old'), false);
+  assert.equal(sw.stores.has('yearly-discoveries-shell-v2'), false);
   assert.equal(sw.stores.has('unrelated-app'), true);
+  for (const path of ['/', '/t/abc', '/?code=sensitive']) {
+    sw.context.fetch = async () => {
+      const result = response('not the generic shell', 200, path);
+      if (path === '/') result.headers.set('Cache-Control', 'private, no-store');
+      return result;
+    };
+    assert.equal(await (await sw.request(path)).text(), 'not the generic shell');
+  }
+  sw.context.fetch = async () => { throw new TypeError('Offline'); };
+  assert.equal(await (await sw.request('/')).text(), 'new');
 });
 
 test('blocked shell storage keeps the offline explanation and online assets usable', async () => {

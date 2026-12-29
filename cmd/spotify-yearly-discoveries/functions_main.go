@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 
@@ -17,6 +18,10 @@ import (
 )
 
 func main() {
+	if !validFunctionRedirect(os.Getenv("REDIRECT_URI")) {
+		slog.Error("REDIRECT_URI must be the canonical HTTPS origin followed by /api/callback")
+		os.Exit(1)
+	}
 	state, err := newFunctionStateStore()
 	if err != nil {
 		slog.Error("initialize Azure Functions state", "err", err)
@@ -32,10 +37,10 @@ func main() {
 	sharing := &tapeSharing{
 		store: mustSharedTapeStore(), catalog: newCatalogClient(), discoveries: cache, onlyLoved: onlyLoved,
 	}
-	api := newWebMux(onlyLoved, cache, sharing)
+	site := newWebMux(onlyLoved, cache, sharing)
 
 	app := sdk.FunctionApp()
-	app.HTTP("webApi", functionAPI(api),
+	app.HTTP("webApi", site.ServeHTTP,
 		sdk.WithRoute("{*path}"),
 		sdk.WithMethods(http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodHead),
 		sdk.WithAuth("anonymous"),
@@ -66,15 +71,9 @@ func mustSharedTapeStore() sharedTapeStore {
 	return store
 }
 
-func functionAPI(next http.Handler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "" || r.URL.Path == "/" {
-			r.URL.Path = "/api/"
-		} else if r.URL.Path != "/api" && r.URL.Path[:min(len(r.URL.Path), 5)] != "/api/" {
-			r.URL.Path = "/api" + r.URL.Path
-		}
-		next.ServeHTTP(w, r)
-	}
+func validFunctionRedirect(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Hostname() != "" && raw == "https://"+u.Host+"/api/callback"
 }
 
 func processDiscoveryMessage(ctx context.Context, message bindings.QueueMessage) error {

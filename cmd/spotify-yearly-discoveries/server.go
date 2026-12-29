@@ -114,9 +114,6 @@ func withFunctionSession(next http.Handler) http.Handler {
 		if current == nil {
 			return
 		}
-		if r.URL.Path == "/api/logout" || r.URL.Path == "/logout" {
-			return
-		}
 		token, err := current.client.Token()
 		if err != nil {
 			slog.Error("could not read refreshed Spotify token", "err", err)
@@ -183,6 +180,9 @@ func buildRedirectURI(r *http.Request) string {
 }
 
 func requestUsesHTTPS(r *http.Request) bool {
+	if strings.HasPrefix(os.Getenv("REDIRECT_URI"), "https://") {
+		return true
+	}
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
 		return proto == "https"
 	}
@@ -205,8 +205,10 @@ func newAuthenticator(r *http.Request) *spotifyauth.Authenticator {
 
 func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", serveIndex)
+	mux.HandleFunc("/{$}", serveIndex)
+	mux.HandleFunc("/index.html", serveIndex)
 	mux.HandleFunc("/faq", serveFAQ)
+	mux.HandleFunc("/faq.html", serveFAQ)
 	mux.HandleFunc("/login", handleLogin)
 	mux.HandleFunc("/logout", handleLogout)
 	mux.HandleFunc("/callback", handleCallback)
@@ -214,10 +216,11 @@ func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) http.H
 	mux.HandleFunc("/api/logout", handleLogout)
 	mux.HandleFunc("/api/callback", handleCallback)
 	mux.HandleFunc("/api/config", serveConfig)
-	mux.HandleFunc("/api/me", serveCurrentUser)
-	mux.HandleFunc("/api/songs", makeSongsHandler(onlyLoved, cache))
-	mux.HandleFunc("/api/jobs/{id}", serveDiscoveryJob)
-	mux.HandleFunc("/api/playlists", makePlaylistHandler(onlyLoved, cache))
+	// Only personalized handlers need to load and refresh encrypted session state.
+	mux.Handle("/api/me", withFunctionSession(http.HandlerFunc(serveCurrentUser)))
+	mux.Handle("/api/songs", withFunctionSession(makeSongsHandler(onlyLoved, cache)))
+	mux.Handle("/api/jobs/{id}", withFunctionSession(http.HandlerFunc(serveDiscoveryJob)))
+	mux.Handle("/api/playlists", withFunctionSession(makePlaylistHandler(onlyLoved, cache)))
 	mux.HandleFunc("/tailwind.min.css", serveTailwindCSS)
 	mux.HandleFunc("/sw.js", serveServiceWorker)
 	mux.HandleFunc("/manifest.webmanifest", serveWebManifest)
@@ -225,10 +228,14 @@ func newWebMux(onlyLoved bool, cache *resultsCache, sharing *tapeSharing) http.H
 	if sharing != nil {
 		mux.HandleFunc("/t/{id}", sharing.servePage)
 		mux.HandleFunc("/api/shared-tapes/{id}", sharing.serveTape)
-		mux.HandleFunc("/api/shares", sharing.manageShares)
-		mux.HandleFunc("/api/shares/{id}", sharing.revokeShare)
+		mux.Handle("/api/shares", withFunctionSession(http.HandlerFunc(sharing.manageShares)))
+		mux.Handle("/api/shares/{id}", withFunctionSession(http.HandlerFunc(sharing.revokeShare)))
 	}
-	return withFunctionSession(mux)
+	protected := http.NewCrossOriginProtection().Handler(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		protected.ServeHTTP(w, r)
+	})
 }
 
 func serveEmbeddedAsset(w http.ResponseWriter, r *http.Request, contentType string, content []byte, extraHeaders map[string]string) {
@@ -265,11 +272,9 @@ func serveAppIcon(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveTailwindCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	if _, err := w.Write(tailwindCSS); err != nil {
-		slog.Error("error writing tailwind CSS response", "err", err)
-	}
+	serveEmbeddedAsset(w, r, "text/css; charset=utf-8", tailwindCSS, map[string]string{
+		"Cache-Control": "public, no-cache",
+	})
 }
 
 func handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -358,19 +363,11 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveIndex(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if _, err := w.Write(indexHTML); err != nil {
-		slog.Error("error writing index response", "err", err)
-	}
+	serveEmbeddedAsset(w, r, "text/html; charset=utf-8", indexHTML, nil)
 }
 
 func serveFAQ(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if _, err := w.Write(faqHTML); err != nil {
-		slog.Error("error writing FAQ response", "err", err)
-	}
+	serveEmbeddedAsset(w, r, "text/html; charset=utf-8", faqHTML, nil)
 }
 
 // serveConfig returns UI configuration so the frontend does not need

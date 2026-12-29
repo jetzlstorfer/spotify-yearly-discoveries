@@ -23,8 +23,9 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
 
-func TestEnqueueDiscoveryBase64EncodesQueueMessage(t *testing.T) {
-	var queued string
+func fixtureFunctionStore(t *testing.T, queued *string) *functionStateStore {
+	t.Helper()
+	records := make(map[string][]byte)
 	transport := transportFunc(func(req *http.Request) (*http.Response, error) {
 		respond := func(status int, body string) (*http.Response, error) {
 			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
@@ -36,10 +37,31 @@ func TestEnqueueDiscoveryBase64EncodesQueueMessage(t *testing.T) {
 			if err := xml.NewDecoder(req.Body).Decode(&message); err != nil {
 				return nil, err
 			}
-			queued = message.Text
+			*queued = message.Text
 			return respond(http.StatusCreated, `<?xml version="1.0" encoding="utf-8"?><QueueMessagesList><QueueMessage><MessageId>id</MessageId><InsertionTime>Mon, 02 Jan 2006 15:04:05 GMT</InsertionTime><ExpirationTime>Mon, 02 Jan 2006 15:04:05 GMT</ExpirationTime><PopReceipt>receipt</PopReceipt><TimeNextVisible>Mon, 02 Jan 2006 15:04:05 GMT</TimeNextVisible></QueueMessage></QueueMessagesList>`)
 		}
-		return respond(http.StatusCreated, "")
+		path := req.URL.Path
+		switch req.Method {
+		case http.MethodPut:
+			data, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			records[path] = data
+			return respond(http.StatusCreated, "")
+		case http.MethodGet:
+			if data, ok := records[path]; ok {
+				return respond(http.StatusOK, string(data))
+			}
+			response, err := respond(http.StatusNotFound, "")
+			response.Header.Set("x-ms-error-code", "BlobNotFound")
+			return response, err
+		case http.MethodDelete:
+			delete(records, path)
+			return respond(http.StatusAccepted, "")
+		default:
+			return nil, errors.New("unexpected fixture storage operation")
+		}
 	})
 	options := azcore.ClientOptions{Transport: transport}
 	blobs, err := azblob.NewClientWithNoCredential("https://state.blob.core.windows.net/", &azblob.ClientOptions{ClientOptions: options})
@@ -50,11 +72,15 @@ func TestEnqueueDiscoveryBase64EncodesQueueMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &functionStateStore{
+	return &functionStateStore{
 		blobs: blobs, queue: queues.NewQueueClient("discovery-jobs"), container: "function-state",
 		encryptionKey: bytes.Repeat([]byte{0x42}, 32),
 	}
+}
 
+func TestEnqueueDiscoveryBase64EncodesQueueMessage(t *testing.T) {
+	var queued string
+	store := fixtureFunctionStore(t, &queued)
 	job, err := store.enqueueDiscovery(context.Background(), "user", "session", 2025)
 	if err != nil {
 		t.Fatalf("enqueue discovery job: %v", err)
