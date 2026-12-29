@@ -6,7 +6,7 @@
 go build -o spotify-yearly-discoveries ./cmd/spotify-yearly-discoveries  # build main binary
 go test ./...                                                            # run all tests
 go test -tags azurefunctions ./cmd/spotify-yearly-discoveries             # Functions handlers and cold-start fixtures
-make test-web                                                            # UI, offline shell and legacy links
+make test-web                                                            # UI and offline shell
 go test ./cmd/spotify-yearly-discoveries/ -run TestServeConfig           # run a single test
 make lint                                                                # run linters
 ```
@@ -27,7 +27,7 @@ This is a Go application with two modes of operation, sharing core logic:
 - `cmd/spotify-yearly-discoveries/shared_tapes.go` — Durable share records, owner-only management, and public read-only tape pages. Public song metadata is fetched with app-only Spotify credentials.
 - `cmd/spotify-yearly-discoveries/shared_tapes_blob.go` — Blob-backed share persistence using the app's user-assigned managed identity.
 - `functions/host.json` and `cmd/spotify-yearly-discoveries/functions_main.go` — Flex Consumption uses an empty route prefix and sends the whole site through `newWebMux`. Keep the queue worker and 03:00 UTC cleanup on that same app. Only personalized routes should load encrypted session state.
-- `infra/` — Bicep for the existing Flex app, identity, storage and queue. Production requires an approved canonical hostname, a manual deployment and a protected environment. Never point local fixtures at production storage. SWA unlinking, access changes, bridge and retirement are separate approved operations; see README.
+- `infra/` — Bicep for the Flex app, identity, storage and queue. Production deploys run manually from `main` through the protected `production` environment and need the `CANONICAL_HOSTNAME` variable. The custom domain and its managed certificate are bound outside Bicep. App Service platform authentication stays disabled because Go handles sign-in. Never point local fixtures at production storage.
 
 ### Spotify API interaction
 

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: 'Deploy to production after approved what-if, TLS, OAuth and access review'
+        description: 'Deploy to production (requires production environment approval)'
         type: boolean
         default: false
 
@@ -45,8 +45,8 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Test mixtape interactions, offline shell and legacy links
-        run: node --test cmd/spotify-yearly-discoveries/web/*.test.cjs legacy/bridge.test.cjs
+      - name: Test mixtape interactions and offline shell
+        run: node --test cmd/spotify-yearly-discoveries/web/*.test.cjs
 
       - name: Validate infrastructure
         env:
